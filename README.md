@@ -255,11 +255,17 @@ Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi prov
 
 La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
 
-Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-35`, `build-tools;34.0.0`, `emulator` e `system-images;android-35;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
+Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-36`, `build-tools;35.0.0`, `emulator` e `system-images;android-36;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
+
+Gli emulatori usano Android 16. Per provare Android 15, con la sua immagine installata:
+
+```powershell
+$env:VYBE_API=35; node tests/emulatore.mjs --prova; Remove-Item Env:VYBE_API
+```
 
 ## Telefono Android
 
-Servono JDK 17, SDK Android 35 con `adb` e un telefono con Android 8 o successivo. Imposta `JAVA_HOME` e `ANDROID_HOME` sulle rispettive cartelle, oppure apri `android` con Android Studio.
+Servono JDK 17, SDK Android 36 con `adb` e un telefono con Android 8 o successivo. Imposta `JAVA_HOME` e `ANDROID_HOME` sulle rispettive cartelle, oppure apri `android` con Android Studio.
 
 1. Attiva il debug USB sul telefono e collegalo. Dalla cartella `android` compila e installa l'app:
 

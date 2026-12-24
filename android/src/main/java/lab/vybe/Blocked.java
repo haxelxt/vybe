@@ -23,8 +23,7 @@ public class Blocked extends Activity {
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
         scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout page = Look.column(this);
-        page.setPadding(dp(20), dp(8), dp(20), dp(28));
+        LinearLayout page = Look.page(this, 20, 8, 20, 28);
         ImageButton back = new ImageButton(this);
         back.setImageResource(R.drawable.back);
         back.setContentDescription(getString(R.string.back));

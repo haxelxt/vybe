@@ -113,9 +113,7 @@ public class Setup extends Activity {
     private void draw() {
         ScrollView scroll = new ScrollView(this);
         scroll.setFitsSystemWindows(true);
-        layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(dp(22), dp(28), dp(22), dp(36));
+        layout = Look.page(this, 22, 28, 22, 36);
         layout.setFocusableInTouchMode(true);
         ImageView logo = new ImageView(this);
         logo.setImageResource(R.drawable.brand);

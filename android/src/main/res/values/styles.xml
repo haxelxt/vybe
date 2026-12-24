@@ -1,7 +1,9 @@
 <resources>
+    <!-- A plain value here leaves the window without a background on older Android versions. -->
+    <color name="background">#131416</color>
     <style name="Vybe" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">#D1FA68</item>
-        <item name="android:windowBackground">#131416</item>
+        <item name="android:windowBackground">@color/background</item>
         <item name="android:colorBackground">#131416</item>
         <item name="android:fontFamily">sans</item>
         <item name="android:textColorPrimary">#FAFAF7</item>

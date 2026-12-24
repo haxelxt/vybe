@@ -2,6 +2,7 @@
 //   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
 //   node tests/emulatore.mjs --altro   apre un secondo telefono sullo stesso server, per provare note e chat
 //   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 11 minuti
+// Android 16 (API 36). VYBE_API=35 usa una versione precedente, se la sua immagine è installata.
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -17,7 +18,9 @@ if(![undefined,'--altro','--prova'].includes(option)){
  console.error('Uso: node tests/emulatore.mjs [--altro | --prova]');
  process.exit(1);
 }
-const auto=option==='--prova',other=option==='--altro',device=auto?'vybe-prova':other?'vybe2':'vybe';
+const auto=option==='--prova',other=option==='--altro',api=process.env.VYBE_API||'36';
+// Un dispositivo per versione: cambiare API non riusa i dati di un altro Android.
+const device=(auto?'vybe-prova':other?'vybe2':'vybe')+'-'+api;
 const windows=process.platform==='win32',exe=windows?'.exe':'';
 const tools=path.resolve('../vybe-tools'),env={...process.env};
 if(!env.ANDROID_HOME){
@@ -64,7 +67,7 @@ function createDevice(){
  const dir=`${env.ANDROID_AVD_HOME}/${device}.avd`;
  if(fs.existsSync(dir+'/config.ini'))return;
  fs.mkdirSync(dir,{recursive:true});
- fs.writeFileSync(`${env.ANDROID_AVD_HOME}/${device}.ini`,`avd.ini.encoding=UTF-8\npath=${dir}\ntarget=android-35\n`);
+ fs.writeFileSync(`${env.ANDROID_AVD_HOME}/${device}.ini`,`avd.ini.encoding=UTF-8\npath=${dir}\ntarget=android-${api}\n`);
  fs.writeFileSync(dir+'/config.ini',`AvdId=${device}
 avd.ini.displayname=${device}
 abi.type=x86_64
@@ -79,7 +82,7 @@ hw.mainKeys=no
 hw.gpu.enabled=yes
 hw.gpu.mode=auto
 disk.dataPartition.size=2G
-image.sysdir.1=system-images/android-35/default/x86_64/
+image.sysdir.1=system-images/android-${api}/default/x86_64/
 tag.id=default
 `);
 }

@@ -18,6 +18,7 @@ import android.widget.TextView;
 final class Look {
     static final int LIME = 0xffd1fa68, DARK = 0xff131416, PANEL = 0xff232428;
     static final int WHITE = 0xfffafaf7, SOFT = 0xffabaeb5;
+    private static final int WIDEST = 640;
     static final int[] AVATARS = {R.drawable.headphones, R.drawable.bloom,
             R.drawable.star, R.drawable.cat};
     static final int[] AVATAR_NAMES = {R.string.avatar_0, R.string.avatar_1,
@@ -112,6 +113,21 @@ final class Look {
 
     static LinearLayout column(Context context) {
         LinearLayout view = new LinearLayout(context);
+        view.setOrientation(LinearLayout.VERTICAL);
+        return view;
+    }
+
+    /** A column that stops growing on large screens and stays in the middle. Margins in dp. */
+    static LinearLayout page(Context context, int left, int top, int right, int bottom) {
+        // Measured, not read once: a window can be resized without recreating the screen.
+        LinearLayout view = new LinearLayout(context) {
+            @Override protected void onMeasure(int width, int height) {
+                int side = Math.max(0, (MeasureSpec.getSize(width) - dp(context, WIDEST)) / 2);
+                setPadding(side + dp(context, left), dp(context, top),
+                        side + dp(context, right), dp(context, bottom));
+                super.onMeasure(width, height);
+            }
+        };
         view.setOrientation(LinearLayout.VERTICAL);
         return view;
     }

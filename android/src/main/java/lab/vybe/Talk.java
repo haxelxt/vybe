@@ -47,25 +47,28 @@ public class Talk extends Activity {
         LinearLayout root = Look.column(this);
         root.setFitsSystemWindows(true);
 
+        LinearLayout top = Look.page(this, 8, 8, 12, 8);
         LinearLayout bar = Look.row(this);
-        bar.setPadding(dp(8), dp(8), dp(12), dp(8));
         bar.addView(icon(R.drawable.back, R.string.back, Look.DARK, this::finish), dp(48), dp(48));
         header = Look.row(this);
         bar.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
         ImageButton more = icon(R.drawable.more, R.string.more, Look.DARK, () -> {});
         more.setOnClickListener(this::menu);
         bar.addView(more, dp(48), dp(48));
-        root.addView(bar);
+        top.addView(bar);
+        root.addView(top);
 
         scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
-        content = Look.column(this);
-        content.setPadding(dp(20), dp(6), dp(20), dp(16));
+        // The keyboard takes its room from the top, not from what was just being read.
+        scroll.addOnLayoutChangeListener((v, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+            if (b - t < oldB - oldT) scroll.scrollBy(0, oldB - oldT - (b - t));
+        });
+        content = Look.page(this, 20, 6, 20, 16);
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        LinearLayout foot = Look.column(this);
-        foot.setPadding(dp(16), dp(4), dp(16), dp(12));
+        LinearLayout foot = Look.page(this, 16, 4, 16, 12);
         hint = Look.text(this, "", 15, Look.SOFT, 450);
         hint.setPadding(dp(4), dp(4), dp(4), dp(10));
         foot.addView(hint);
@@ -136,6 +139,7 @@ public class Talk extends Activity {
         boolean loading = Around.state() == Around.State.LOADING;
         List<Object> next = Arrays.asList(chat, person, near == null, loading);
         if (next.equals(shown)) return;
+        boolean first = shown == null;
         shown = next;
 
         int avatar = chat != null ? chat.avatar() : person != null ? person.avatar() : 0;
@@ -160,7 +164,11 @@ public class Talk extends Activity {
         hint.setVisibility(open ? View.GONE : View.VISIBLE);
         hint.setText(gone && loading ? R.string.syncing : gone ? R.string.gone : waiting ? R.string.note_waiting
                 : received ? R.string.reply_info : R.string.note_info);
-        if (chat != null) scroll.post(() -> scroll.smoothScrollTo(0, content.getHeight()));
+        // No animation on opening: it would undo the scroll of a keyboard that opens by itself.
+        if (chat != null) scroll.post(() -> {
+            if (first) scroll.scrollTo(0, content.getHeight());
+            else scroll.smoothScrollTo(0, content.getHeight());
+        });
     }
 
     private void song(boolean open) {

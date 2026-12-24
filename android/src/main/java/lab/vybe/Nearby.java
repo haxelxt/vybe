@@ -59,8 +59,7 @@ public class Nearby extends Activity {
         root.setFitsSystemWindows(true);
         ScrollView scroll = new ScrollView(this);
         scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout page = Look.column(this);
-        page.setPadding(dp(20), dp(18), dp(20), dp(28));
+        LinearLayout page = Look.page(this, 20, 18, 20, 28);
 
         LinearLayout bar = Look.row(this);
         ImageView logo = new ImageView(this);
@@ -89,9 +88,9 @@ public class Nearby extends Activity {
         mine = Look.row(this);
         mine.setPadding(dp(12), dp(10), dp(18), dp(10));
         mine.setBackground(Look.rounded(this, Look.PANEL, 24));
-        LinearLayout.LayoutParams bottom = Look.wide(this, 6);
-        bottom.setMargins(dp(12), dp(6), dp(12), dp(10));
-        root.addView(mine, bottom);
+        LinearLayout bottom = Look.page(this, 12, 6, 12, 10);
+        bottom.addView(mine);
+        root.addView(bottom);
         setContentView(root);
     }
 
