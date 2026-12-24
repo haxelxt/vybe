@@ -47,40 +47,39 @@ public class Bridge extends NotificationListenerService {
         return JSONObject.NULL;
     }
 
-    private HttpURLConnection connect(URL url) throws java.io.IOException {
+    static String request(String path, String token, Object body) throws Exception {
+        URL url = new URL("http://127.0.0.1:4317/api/bridge/" + path);
         HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
-        conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(1500);
-        conn.setReadTimeout(1500);
-        return conn;
-    }
-
-    private void sync() {
-        if (!getSharedPreferences("bridge", MODE_PRIVATE).getBoolean("enabled", false)) return;
-        HttpURLConnection conn = null;
         try {
-            URL url = new URL("http://127.0.0.1:4317/api/0?radius=150");
-            conn = connect(url);
-            try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"))) {
-                JSONObject view = new JSONObject(reader.readLine());
-                if (!view.getBoolean("automatic") || !view.getBoolean("active")) return;
-            }
-            conn.disconnect();
-            JSONObject body = new JSONObject().put("action","playback").put("song",currentSong());
-            if (Thread.currentThread().isInterrupted() ||
-                !getSharedPreferences("bridge", MODE_PRIVATE).getBoolean("enabled", false)) return;
-            conn = connect(url);
+            conn.setInstanceFollowRedirects(false);
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(1500);
+            conn.setRequestMethod(token == null ? "POST" : "PUT");
+            if (token != null) conn.setRequestProperty("Authorization", "Bearer " + token);
             conn.setDoOutput(true);
             conn.setRequestProperty("Content-Type","application/json");
             try (java.io.OutputStream out = conn.getOutputStream()) {
                 out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
-            conn.getResponseCode();
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"))) {
+                return reader.readLine();
+            }
+        } finally { conn.disconnect(); }
+    }
+
+    private void sync() {
+        android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
+        String token = prefs.getString("token", null);
+        if (token == null || !prefs.getBoolean("enabled", false)) return;
+        try {
+            Object song = currentSong();
+            if (!Thread.currentThread().isInterrupted() && prefs.getBoolean("enabled", false)
+                    && token.equals(prefs.getString("token", null))) {
+                request("playback", token, song);
+            }
         } catch (Exception unavailable) {
-            // Retry on the next tick. The server expires stale sessions independently.
-        } finally {
-            if (conn != null) conn.disconnect();
+            // Il server rimuove automaticamente gli ascolti scaduti.
         }
     }
 }

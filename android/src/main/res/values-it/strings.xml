@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">VYBE Bridge</string>
+    <string name="info">Il permesso consente di leggere le notifiche. VYBE usa solo titolo e artista delle sessioni multimediali attive, anche video e podcast. Collegati via USB con adb reverse, inserisci il codice della stanza mostrato da Collega Android e attiva la condivisione.</string>
+    <string name="settings">Accesso alle notifiche</string>
+    <string name="enable">Invia ascolti anche in background</string>
+    <string name="code">Codice di associazione</string>
+    <string name="pair">Collega</string>
+    <string name="connected">Collegato. Attiva la condivisione per inviare i brani.</string>
+    <string name="failed">Controlla il codice e il collegamento USB.</string>
+</resources>

@@ -1,17 +1,19 @@
 <!doctype html>
-<html lang="it">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#131416">
-<title>VYBE · Radar musicale</title>
+<title></title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/style.css">
+<script defer src="/art.js"></script>
+<script defer src="/i18n.js"></script>
 <script defer src="/app.js"></script>
 </head>
 <body>
 <header><nav>
- <div class="brand" role="img" aria-label="VYBE">
+ <div class="brand" role="img" data-label="brand">
   <svg viewBox="0 0 181 52" aria-hidden="true">
    <g transform="translate(9 5) skewX(-10)" fill="currentColor" fill-rule="evenodd">
     <path d="M0 0H15L22 27 30 0H44L29 42H14Z"/>
@@ -19,75 +21,51 @@
     <path d="M89 0H111C130 0 132 16 121 20C134 23 130 42 113 42H89ZM103 10V16H110C115 16 115 10 110 10ZM103 25V32H111C117 32 117 25 111 25Z"/>
     <path d="M131 0H166V11H145V16H164V26H145V31H166V42H131Z"/>
    </g>
-  </svg>
- </div>
- <span class="spacer"></span>
- <button id="visible" role="switch" aria-checked="true"><i></i><span>Visibile</span></button>
- <button id="profile" aria-label="Profilo e simulatore" title="Profilo e simulatore"></button>
+  </svg></div>
+<select id="language" data-label="language"><option value="en" data-t="en"></option><option value="it" data-t="it"></option></select>
 </nav></header>
-<main>
- <div class="intro">
-  <h1>Qui vicino <span id="count"></span></h1>
-  <button id="openRadar" aria-haspopup="dialog">
-   <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M18 12a6 6 0 1 1-6-6m0 6 7-7"/><circle cx="12" cy="12" r="1"/></svg>
-   Radar
-  </button>
- </div>
- <div class="ranges" role="group" aria-label="Raggio di ricerca">
-  <button data-radius="20" aria-pressed="false">20 m</button><button data-radius="150" aria-pressed="true">150 m</button><button data-radius="1000" aria-pressed="false">1 km</button>
- </div>
- <p id="subtitle" role="status">Connessione al simulatore…</p>
- <section id="list" aria-label="Ascolti nelle vicinanze"></section>
- <footer><button id="settings">Simulatore locale</button> · Posizioni e brani di prova</footer>
-</main>
-<section class="player" aria-label="Il tuo ascolto">
- <button id="edit" aria-label="Cambia brano" title="Cambia brano">
-  <span id="current"></span>
-  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 15 13-13 5 5L9 20l-7 2Z M14 5l5 5"/></svg>
- </button>
- <button id="received" aria-label="Note ricevute" title="Note ricevute"></button>
+<main hidden>
+<p id="status" role="status"></p>
+<section id="entry">
+<h1 data-t="headline"></h1>
+<form id="enter" novalidate>
+<label><span data-t="nickname"></span><input id="nickname" maxlength="64" autocomplete="nickname"></label>
+<div id="joining">
+<label><span data-t="code"></span><input id="code" maxlength="8" autocapitalize="characters"></label>
+<button class="primary" data-t="join"></button>
+<button type="button" id="create" data-t="create"></button>
+</div>
+<div id="creating" hidden>
+<label><span data-t="room"></span><input id="name" maxlength="64"></label>
+<label><span data-t="minutes"></span><input type="number" id="minutes" min="15" max="1440" value="180"></label>
+<button class="primary" data-t="start"></button>
+<button type="button" id="back" data-t="back"></button>
+</div>
+</form>
+<button id="demo" class="primary" hidden data-t="demo"></button>
 </section>
-<dialog id="map" aria-labelledby="radarTitle">
- <button class="close" aria-label="Chiudi">×</button>
- <h2 id="radarTitle">Radar · <span id="range"></span></h2>
- <div id="radar"><div id="dots"></div></div>
- <p id="radarHelp"></p>
+<section id="room" hidden>
+<h1 id="roomName"></h1>
+<p id="expires"></p>
+<div class="tools"><strong id="roomCode"></strong><button id="invite" data-t="invite"></button><button id="leave" data-t="leave"></button></div>
+<input readonly id="link" hidden data-label="invite">
+<h2 data-t="live"></h2>
+<div id="list"></div>
+<footer><button id="current"></button></footer>
+</section>
+</main>
+<dialog id="editor">
+<button class="close" data-t="close"></button>
+<h2 data-t="mine"></h2>
+<form id="song" novalidate>
+<label><span data-t="title"></span><input id="title" maxlength="64"></label>
+<label><span data-t="artist"></span><input id="artist" maxlength="64"></label>
+<div id="covers"></div>
+<button class="primary" data-t="save"></button>
+</form>
+<button id="stop" data-t="stop"></button>
+<button id="pair" data-t="pair"></button>
+<p id="pin"></p><p role="alert"></p>
 </dialog>
-<dialog id="detail" aria-label="Brano in ascolto">
- <button class="close" aria-label="Chiudi">×</button>
- <div id="record"></div>
- <button class="primary" id="react"></button>
-</dialog>
-<dialog id="lab">
- <button class="close" aria-label="Chiudi">×</button>
- <h2>Simulatore</h2>
- <p>Scegli chi controllare o apri un secondo profilo in un’altra scheda.</p>
- <div id="profiles"></div>
- <form id="movement">
-  <h3 id="posTitle"></h3>
-  <div class="coords"><label>Est (m)<input name="x" required type="number" min="-2000" max="2000"></label>
-  <label>Nord (m)<input name="y" required type="number" min="-2000" max="2000"></label></div>
-  <div class="coords"><button type="button" id="reset">Ripristina</button><button class="primary">Sposta</button></div>
- </form>
-</dialog>
-<dialog id="music">
- <button class="close" aria-label="Chiudi">×</button>
- <h2>Cambia brano</h2>
- <p>Condividi titolo e artista. Cambiando brano azzeri le note dell’ascolto precedente.</p>
- <section id="phone" hidden><button class="primary" id="automatic" type="button">Sincronizza con Android via USB</button>
- <p>Serve VYBE Bridge sul telefono. Salva un brano manuale per interrompere la sincronizzazione.</p></section>
- <form id="share">
-  <label>Titolo<input name="title" maxlength="64" required></label>
-  <label>Artista<input name="artist" maxlength="64" required></label>
-  <h3>Copertina</h3>
-  <div id="covers"></div>
-  <button class="primary">Condividi sul radar</button>
- </form>
-</dialog>
-<dialog id="fans">
- <button class="close" aria-label="Chiudi">×</button>
- <h2>Note ricevute</h2>
- <div id="likes"></div>
-</dialog>
-<div id="toast" role="status" hidden></div>
+<dialog id="detail"><button class="close" data-t="close"></button><div></div></dialog>
 </body></html>

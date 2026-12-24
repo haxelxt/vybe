@@ -1,0 +1,447 @@
+use axum::{
+    Json, Router,
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    routing::{get, post, put},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+
+type Shared = Arc<Mutex<HashMap<String, Room>>>;
+type Error = (StatusCode, &'static str);
+type Reply = Result<Json<Value>, Error>;
+const INVALID: Error = (StatusCode::UNAUTHORIZED, "INVALID_SESSION");
+const CLOSED: Error = (StatusCode::GONE, "ROOM_EXPIRED");
+const MISSING: Error = (StatusCode::NOT_FOUND, "ROOM_NOT_FOUND");
+
+fn random<const N: usize>() -> String {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("Entropia di sistema non disponibile");
+    bytes.iter().map(|b| format!("{b:02X}")).collect()
+}
+fn field(value: String) -> Result<String, Error> {
+    let s = value.trim();
+    if s.is_empty() || s.chars().count() > 64 || s.chars().any(char::is_control) {
+        return Err((StatusCode::CONFLICT, "INVALID_FIELD"));
+    }
+    Ok(s.to_owned())
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Song {
+    pub title: String,
+    pub artist: String,
+    pub cover: u8,
+}
+
+#[derive(Default)]
+pub struct Member {
+    pub name: String,
+    song: Option<Song>,
+    pairing: Option<(String, Instant)>,
+    bridge: Option<String>,
+    last_update: Option<Instant>,
+    shared: bool,
+    joined: Option<Instant>,
+    reopened: bool,
+}
+impl Member {
+    pub fn new(name: String, song: Option<Song>) -> Self {
+        Self {
+            name,
+            song,
+            ..Self::default()
+        }
+    }
+    fn manual(&mut self) {
+        self.pairing = None;
+        self.bridge = None;
+        self.last_update = None;
+    }
+}
+struct Room {
+    name: String,
+    lab: bool,
+    sharers: usize,
+    returns: usize,
+    deadline: Instant,
+    expires: u64,
+    members: HashMap<String, Member>,
+}
+impl Room {
+    fn open(&self) -> Result<(), Error> {
+        if Instant::now() >= self.deadline {
+            Err(CLOSED)
+        } else {
+            Ok(())
+        }
+    }
+    fn enter(&mut self, code: &str, name: String) -> Reply {
+        self.open()?;
+        let token = random::<32>();
+        self.members.insert(
+            token.clone(),
+            Member {
+                joined: Some(Instant::now()),
+                ..Member::new(field(name)?, None)
+            },
+        );
+        Ok(Json(json!({"token":token,"code":code})))
+    }
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Create {
+    name: String,
+    minutes: u64,
+    nickname: String,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Join {
+    nickname: String,
+}
+fn create(state: Shared, input: Create, lab: bool) -> Reply {
+    if !(15..=1440).contains(&input.minutes) {
+        return Err((StatusCode::CONFLICT, "INVALID_DURATION"));
+    }
+    let mut rooms = state.lock().unwrap();
+    let mut code = random::<4>();
+    while rooms.contains_key(&code) {
+        code = random::<4>();
+    }
+    let duration = Duration::from_secs(input.minutes * 60);
+    let mut room = Room {
+        name: field(input.name)?,
+        lab,
+        sharers: 0,
+        returns: 0,
+        deadline: Instant::now() + duration,
+        expires: (SystemTime::now() + duration)
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64,
+        members: HashMap::new(),
+    };
+    if lab {
+        crate::lab::seed(&mut room.members);
+    }
+    let response = room.enter(&code, input.nickname)?;
+    rooms.insert(code, room);
+    Ok(response)
+}
+async fn join(
+    State(state): State<Shared>,
+    Path(code): Path<String>,
+    Json(input): Json<Join>,
+) -> Reply {
+    let mut rooms = state.lock().unwrap();
+    let room = rooms.get_mut(&code).filter(|r| !r.lab).ok_or(MISSING)?;
+    room.enter(&code, input.nickname)
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pair {
+    code: String,
+}
+async fn pair(State(state): State<Shared>, Json(input): Json<Pair>) -> Reply {
+    let mut rooms = state.lock().unwrap();
+    for room in rooms.values_mut() {
+        if let Some(member) = room.members.values_mut().find(|m| {
+            m.pairing
+                .as_ref()
+                .is_some_and(|(key, end)| key == &input.code && Instant::now() < *end)
+        }) {
+            if Instant::now() >= room.deadline {
+                return Err(CLOSED);
+            }
+            member.pairing = None;
+            member.song = None;
+            member.last_update = None;
+            member.bridge = Some(random::<32>());
+            return Ok(Json(json!({"token":member.bridge})));
+        }
+    }
+    Err((StatusCode::UNAUTHORIZED, "INVALID_PAIR"))
+}
+enum Action {
+    View,
+    Reopen,
+    Leave,
+    Link,
+    Manual(Option<Song>),
+    Playback(Option<Song>),
+}
+
+fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
+    let token = headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.strip_prefix("Bearer "))
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or(INVALID)?;
+    let mut rooms = state.lock().unwrap();
+    let phone = matches!(action, Action::Playback(_));
+    let (code, room) = rooms
+        .iter_mut()
+        .find(|(_, r)| {
+            if phone {
+                r.members
+                    .values()
+                    .any(|m| m.bridge.as_deref() == Some(token))
+            } else {
+                r.members.contains_key(token)
+            }
+        })
+        .ok_or(INVALID)?;
+    room.open()?;
+    let key = if phone {
+        room.members
+            .iter()
+            .find(|(_, m)| m.bridge.as_deref() == Some(token))
+            .unwrap()
+            .0
+            .clone()
+    } else {
+        token.to_owned()
+    };
+    for m in room.members.values_mut() {
+        if m.last_update
+            .is_some_and(|t| t.elapsed() >= Duration::from_secs(12))
+        {
+            m.song = None;
+            m.last_update = None;
+        }
+    }
+    let me = room.members.get_mut(&key).unwrap();
+    match action {
+        Action::View => {}
+        Action::Reopen => {
+            if !me.reopened
+                && me
+                    .joined
+                    .is_some_and(|t| t.elapsed() >= Duration::from_secs(1800))
+            {
+                me.reopened = true;
+                room.returns += 1;
+            }
+        }
+        Action::Leave => {
+            room.members.remove(&key);
+            return Ok(Json(json!({})));
+        }
+        Action::Link => {
+            let pin = random::<6>();
+            me.pairing = Some((pin.clone(), Instant::now() + Duration::from_secs(120)));
+            return Ok(Json(json!({"code":pin})));
+        }
+        Action::Manual(song) | Action::Playback(song) => {
+            let song = song
+                .map(|s| {
+                    if s.cover > 6 {
+                        return Err((StatusCode::CONFLICT, "INVALID_FIELD"));
+                    }
+                    Ok(Song {
+                        title: field(s.title)?,
+                        artist: field(s.artist)?,
+                        cover: s.cover,
+                    })
+                })
+                .transpose()?;
+            if phone {
+                me.last_update = Some(Instant::now())
+            } else {
+                me.manual()
+            }
+            if !me.shared && song.is_some() {
+                room.sharers += 1;
+                me.shared = true;
+            }
+            me.song = song;
+            if phone {
+                return Ok(Json(json!({})));
+            }
+        }
+    }
+    let me = &room.members[&key];
+    let songs: Vec<_> = room
+        .members
+        .iter()
+        .filter(|(k, _)| **k != key)
+        .filter_map(|(_, m)| m.song.as_ref())
+        .collect();
+    Ok(Json(json!({
+        "code": code, "name": room.name, "lab": room.lab, "expires": room.expires,
+        "me": {"nickname": me.name, "song": me.song, "automatic": me.bridge.is_some(),
+               "pairing": me.pairing.as_ref().is_some_and(|(_,until)|Instant::now()<*until)},
+        "songs": songs
+    })))
+}
+
+pub fn routes() -> Router {
+    Router::new()
+        .route("/api/rooms", post(|State(s), Json(i)| async move { create(s, i, false) }))
+        .route("/api/lab", post(|State(s), Json(i)| async move { create(s, i, true) }))
+        .route("/api/rooms/{code}/join", post(join))
+        .route("/api/room", get(|State(s), h: HeaderMap| async move { run(s, h, Action::View) }))
+        .route("/api/me/reopen", post(|State(s), h: HeaderMap| async move { run(s, h, Action::Reopen) }))
+        .route("/api/me/leave", post(|State(s), h: HeaderMap| async move { run(s, h, Action::Leave) }))
+        .route("/api/me/song", put(|State(s), h: HeaderMap, Json(song)| async move {
+            run(s, h, Action::Manual(Some(song)))
+        }).delete(|State(s), h: HeaderMap| async move { run(s, h, Action::Manual(None)) }))
+        .route("/api/me/bridge", post(|State(s), h: HeaderMap| async move { run(s, h, Action::Link) }))
+        .route("/api/bridge/pair", post(pair))
+        .route("/api/bridge/playback", put(|State(s), h: HeaderMap, Json(song)| async move {
+            run(s, h, Action::Playback(song))
+        }))
+        .with_state(Shared::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup() -> (Shared, String, HeaderMap) {
+        let s = Shared::default();
+        let Json(reply) = create(
+            s.clone(),
+            Create {
+                name: "Jazz".into(),
+                minutes: 15,
+                nickname: "Ada".into(),
+            },
+            false,
+        )
+        .unwrap();
+        let mut h = HeaderMap::new();
+        h.insert(
+            "authorization",
+            format!("Bearer {}", reply["token"].as_str().unwrap())
+                .parse()
+                .unwrap(),
+        );
+        (s, reply["code"].as_str().unwrap().into(), h)
+    }
+    fn song() -> Song {
+        Song {
+            title: "Intro".into(),
+            artist: "The xx".into(),
+            cover: 2,
+        }
+    }
+    #[tokio::test]
+    async fn scadenza_blocca_tutte_le_azioni() {
+        let (s, code, h) = setup();
+        let Json(pin) = run(s.clone(), h.clone(), Action::Link).unwrap();
+        s.lock().unwrap().get_mut(&code).unwrap().deadline = Instant::now();
+        for action in [
+            Action::View,
+            Action::Reopen,
+            Action::Leave,
+            Action::Link,
+            Action::Manual(None),
+            Action::Manual(Some(song())),
+        ] {
+            assert_eq!(run(s.clone(), h.clone(), action).unwrap_err(), CLOSED);
+        }
+        assert_eq!(
+            pair(
+                State(s.clone()),
+                Json(Pair {
+                    code: pin["code"].as_str().unwrap().into()
+                })
+            )
+            .await
+            .unwrap_err(),
+            CLOSED
+        );
+        assert_eq!(
+            join(
+                State(s),
+                Path(code),
+                Json(Join {
+                    nickname: "Joe".into()
+                })
+            )
+            .await
+            .unwrap_err(),
+            CLOSED
+        );
+    }
+    #[test]
+    fn aggregati_distinti_e_riapertura() {
+        let (s, code, h) = setup();
+        let act = |a| run(s.clone(), h.clone(), a).unwrap().0;
+        act(Action::Reopen);
+        s.lock()
+            .unwrap()
+            .get_mut(&code)
+            .unwrap()
+            .members
+            .values_mut()
+            .next()
+            .unwrap()
+            .joined = Some(Instant::now() - Duration::from_secs(1800));
+        act(Action::View);
+        assert_eq!(s.lock().unwrap()[&code].returns, 0);
+        for _ in 0..2 {
+            act(Action::Reopen);
+            act(Action::Manual(Some(song())));
+        }
+        act(Action::Leave);
+        let rooms = s.lock().unwrap();
+        assert_eq!((rooms[&code].returns, rooms[&code].sharers), (1, 1));
+    }
+    #[tokio::test]
+    async fn telefono_scaduto_e_pausa() {
+        let (s, code, h) = setup();
+        let Json(pin) = run(s.clone(), h.clone(), Action::Link).unwrap();
+        let Json(reply) = pair(
+            State(s.clone()),
+            Json(Pair {
+                code: pin["code"].as_str().unwrap().into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let mut phone = HeaderMap::new();
+        phone.insert(
+            "authorization",
+            format!("Bearer {}", reply["token"].as_str().unwrap())
+                .parse()
+                .unwrap(),
+        );
+        let play = |a| {
+            run(s.clone(), phone.clone(), Action::Playback(a))
+                .unwrap()
+                .0
+        };
+        let view = || run(s.clone(), h.clone(), Action::View).unwrap().0;
+        play(Some(song()));
+        assert_eq!(view()["me"]["song"]["title"], "Intro");
+        play(None);
+        assert!(view()["me"]["song"].is_null());
+        play(Some(song()));
+        s.lock()
+            .unwrap()
+            .get_mut(&code)
+            .unwrap()
+            .members
+            .values_mut()
+            .next()
+            .unwrap()
+            .last_update = Some(Instant::now() - Duration::from_secs(12));
+        assert!(view()["me"]["song"].is_null());
+        s.lock().unwrap().get_mut(&code).unwrap().deadline = Instant::now();
+        assert_eq!(
+            run(s, phone, Action::Playback(Some(song()))).unwrap_err(),
+            CLOSED
+        );
+    }
+}

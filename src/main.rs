@@ -1,52 +1,15 @@
 mod lab;
-use axum::{
-    Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
-    http::StatusCode,
-    response::Html,
-    routing::get,
-};
-use lab::{Action, Lab, View};
-use std::sync::{Arc, Mutex};
-
-type Shared = Arc<Mutex<Lab>>;
-type Response = Result<Json<View>, (StatusCode, &'static str)>;
-
-#[derive(serde::Deserialize)]
-struct Filter {
-    radius: i32,
-}
-
-fn execute(state: Shared, id: usize, f: Filter, action: Option<Action>) -> Response {
-    state
-        .lock()
-        .unwrap()
-        .run(id, f.radius, action)
-        .map(Json)
-        .map_err(|msg| (StatusCode::BAD_REQUEST, msg))
-}
-
-async fn read(State(s): State<Shared>, Path(id): Path<usize>, Query(f): Query<Filter>) -> Response {
-    execute(s, id, f, None)
-}
-async fn update(
-    State(s): State<Shared>,
-    Path(id): Path<usize>,
-    Query(f): Query<Filter>,
-    Json(a): Json<Action>,
-) -> Response {
-    execute(s, id, f, Some(a))
-}
-
+mod rooms;
+use axum::{Router, extract::DefaultBodyLimit, http::StatusCode, response::Html, routing::get};
 async fn local_host(
     request: axum::extract::Request,
     next: axum::middleware::Next,
-) -> Result<axum::response::Response, StatusCode> {
+) -> Result<axum::response::Response, (StatusCode, &'static str)> {
     let mut hosts = request.headers().get_all("host").iter();
     let value = hosts
         .next()
         .and_then(|h| h.to_str().ok())
-        .ok_or(StatusCode::FORBIDDEN)?;
+        .ok_or((StatusCode::FORBIDDEN, "INVALID_HOST"))?;
     let mut parts = value.split(':');
     let host = parts.next().unwrap();
     if hosts.next().is_some()
@@ -56,9 +19,14 @@ async fn local_host(
             .is_some_and(|p| !p.bytes().all(|b| b.is_ascii_digit()) || p.parse::<u16>().is_err())
         || parts.next().is_some()
     {
-        return Err(StatusCode::FORBIDDEN);
+        return Err((StatusCode::FORBIDDEN, "INVALID_HOST"));
     }
-    Ok(next.run(request).await)
+    let response = next.run(request).await;
+    if matches!(response.status().as_u16(), 400 | 413 | 415 | 422 | 405) {
+        use axum::response::IntoResponse;
+        return Ok((StatusCode::BAD_REQUEST, "INVALID_REQUEST").into_response());
+    }
+    Ok(response)
 }
 
 fn router() -> Router {
@@ -91,10 +59,50 @@ fn router() -> Router {
                 )
             }),
         )
-        .route("/api/{id}", get(read).post(update))
+        .merge(rooms::routes())
+        .fallback(async || (StatusCode::NOT_FOUND, "NOT_FOUND"))
+        .route(
+            "/lab",
+            get(async || Html(include_str!("../web/index.html"))),
+        )
+        .route(
+            "/art.js",
+            get(async || {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/art.js"),
+                )
+            }),
+        )
+        .route(
+            "/i18n.js",
+            get(async || {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/i18n.js"),
+                )
+            }),
+        )
+        .route(
+            "/locales/en.json",
+            get(async || {
+                (
+                    [("content-type", "application/json; charset=utf-8")],
+                    include_str!("../web/locales/en.json"),
+                )
+            }),
+        )
+        .route(
+            "/locales/it.json",
+            get(async || {
+                (
+                    [("content-type", "application/json; charset=utf-8")],
+                    include_str!("../web/locales/it.json"),
+                )
+            }),
+        )
         .layer(DefaultBodyLimit::max(2048))
         .layer(axum::middleware::from_fn(local_host))
-        .with_state(Shared::default())
 }
 
 #[tokio::main]
@@ -106,7 +114,7 @@ async fn main() -> std::io::Result<()> {
         .expect("Porta non valida");
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
     let port = listener.local_addr()?.port();
-    println!("VYBE Lab  http://127.0.0.1:{port}  |  Ctrl+C per uscire");
+    println!("VYBE  http://127.0.0.1:{port}  |  Ctrl+C per uscire");
     axum::serve(listener, app).await
 }
 
@@ -130,7 +138,7 @@ async fn verifica_host_http() {
         let mut stream = std::net::TcpStream::connect(addr).unwrap();
         write!(
             stream,
-            "GET /api/0?radius=20 HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
+            "GET / HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n"
         )
         .unwrap();
         let mut response = String::new();

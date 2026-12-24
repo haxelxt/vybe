@@ -13,18 +13,48 @@ public class Setup extends Activity {
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(48,80,48,48);
         TextView info = new TextView(this);
-        info.setText("VYBE Bridge\n\nConcedi accesso alle notifiche per rilevare le sessioni multimediali. Il permesso consente anche di leggere le notifiche. VYBE usa solo titolo e artista della sessione attiva, anche per video o podcast.\n\nCon USB e adb reverse i dati arrivano al profilo Alex sul PC. Attiva Android anche nel menu Cambia brano. Disattiva qui quando finisci.");
+        info.setText(R.string.info);
         layout.addView(info);
         Button settings = new Button(this);
-        settings.setText("Apri accesso notifiche");
+        settings.setText(R.string.settings);
         settings.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
         layout.addView(settings);
         CheckBox enable = new CheckBox(this);
-        enable.setText("Invia gli ascolti a Alex anche in background");
+        enable.setText(R.string.enable);
         android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
         enable.setChecked(prefs.getBoolean("enabled",false));
         enable.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("enabled",on).apply());
         layout.addView(enable);
-        setContentView(layout);
+        EditText code = new EditText(this);
+        code.setHint(R.string.code);
+        code.setSingleLine(true);
+        layout.addView(code);
+        Button pair = new Button(this);
+        pair.setText(R.string.pair);
+        layout.addView(pair);
+        TextView status = new TextView(this);
+        layout.addView(status);
+        pair.setOnClickListener(v -> {
+            String pin = code.getText().toString().trim().toUpperCase(java.util.Locale.ROOT);
+            pair.setEnabled(false);
+            new Thread(() -> {
+                int result;
+                try {
+                    String reply = Bridge.request("pair", null, new org.json.JSONObject().put("code",pin));
+                    prefs.edit().putString("token", new org.json.JSONObject(reply).getString("token")).apply();
+                    result = R.string.connected;
+                } catch (Exception unavailable) {
+                    result = R.string.failed;
+                }
+                final int message = result;
+                runOnUiThread(() -> {
+                    status.setText(message);
+                    pair.setEnabled(true);
+                });
+            }).start();
+        });
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(layout);
+        setContentView(scroll);
     }
 }

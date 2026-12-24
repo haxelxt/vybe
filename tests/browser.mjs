@@ -43,7 +43,7 @@ async function tab(url,i,width,height){
  await send('Runtime.enable',{},s);
  await send('Emulation.setDeviceMetricsOverride',{width,height,mobile:true,deviceScaleFactor:1},s);
  await send('Emulation.setTouchEmulationEnabled',{enabled:true},s);
- await send('Page.navigate',{url:url+'/?user='+i},s);
+ await send('Page.navigate',{url:url+i},s);
  const run=async expression=>{
   const {result,exceptionDetails}=await send('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true},s);
   if(exceptionDetails)throw Error(exceptionDetails.exception.description);
@@ -69,9 +69,46 @@ async function tab(url,i,width,height){
   }
   assert.fail('Condizione non soddisfatta: '+expression);
  };
- await run.until("!!document.querySelector('#list article')");
+ await run.until("!!document.querySelector('main:not([hidden])')");
  assert.equal(await run('document.documentElement.scrollWidth'),width);
  return run;
+}
+
+async function protocol(url){
+ const request=async(path,method,token,body,status=200)=>{
+  const headers={'Content-Type':'application/json'};
+  if(token)headers.Authorization='Bearer '+token;
+  const res=await fetch(url+'/api/'+path,{method,headers,body:JSON.stringify(body)});
+  const text=await res.text();
+  assert.equal(res.status,status,path+' '+text);
+  return status===200?JSON.parse(text):text;
+ };
+ const room={name:'Jazz',nickname:'Ada',minutes:15};
+ const song={title:'Intro',artist:'The xx',cover:2};
+ const a=await request('rooms','POST',null,room);
+ const b=await request('rooms/'+a.code+'/join','POST',null,{nickname:'Bob'});
+ const other=await request('rooms','POST',null,room);
+ const lab=await request('lab','POST',null,room);
+ await request('rooms/'+lab.code+'/join','POST',null,{nickname:'Bob'},404);
+ assert.match(a.token,/^[A-F0-9]{64}$/);
+ await request('room','GET',a.code,undefined,401);
+ await request('0','GET',b.token,undefined,404);
+ assert.equal(await request('me/song','PUT',b.token,{...song,id:0},400),'INVALID_REQUEST');
+ const pin=await request('me/bridge','POST',a.token);
+ const phone=await request('bridge/pair','POST',null,pin);
+ await request('bridge/pair','POST',null,pin,401);
+ await request('room','GET',phone.token,undefined,401);
+ await request('bridge/playback','PUT',a.token,song,401);
+ await request('bridge/playback','PUT',phone.token,song);
+ assert.deepEqual((await request('room','GET',b.token)).songs,[song]);
+ assert.deepEqual((await request('room','GET',other.token)).songs,[]);
+ await request('me/song','PUT',a.token,{...song,title:'Manual'});
+ await request('bridge/playback','PUT',phone.token,song,401);
+ await request('me/song','DELETE',b.token);
+ assert.equal((await request('room','GET',a.token)).me.song.title,'Manual');
+ await request('me/leave','POST',a.token);
+ await request('room','GET',a.token,undefined,401);
+ assert.deepEqual((await request('room','GET',b.token)).songs,[]);
 }
 
 async function scenario(width,height){
@@ -81,62 +118,68 @@ async function scenario(width,height){
   const lines=createInterface({input:server.stdout});
   const [line]=await Promise.race([once(lines,'line'),stopped]);
   const url=line.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-  const a=await tab(url,0,width,height);
-  const b=await tab(url,1,width,height);
-  await a.focus();
-  assert.equal(await a("document.querySelectorAll('article').length"),5);
-  await a("window.scrollTo(0,document.documentElement.scrollHeight)");
-  await a.until("$('#list article:last-child').getBoundingClientRect().bottom<=$('.player').getBoundingClientRect().top");
-  await a("$('#openRadar').focus()");
-  for(const type of ['keyDown','keyUp']){
-   await send('Input.dispatchKeyEvent',{type,text:type==='keyDown'?'\r':'',key:'Enter',code:'Enter',windowsVirtualKeyCode:13},a.session);
-  }
-  await a.until("$('#map').open");
-  await a.tap('.dot');
-  await a.until("$('#detail').open");
-  assert.ok(await a("$('#detail').open"));
-  await a("$('#detail').close()");
-  for(const count of [1,0,1]){
+  await protocol(url);
+  const a=await tab(url,'/',width,height);
+  for(const lang of ['en','it']){
+   await a("$('#language').value='"+lang+"';$('#language').dispatchEvent(new Event('change'))");
+   await wait(150);
+   await a.until("document.documentElement.lang==='"+lang+"' && !!document.querySelector('main:not([hidden])')");
+   const fits=async run=>{
+    await run('document.fonts.ready.then(()=>true)');
+    assert.deepEqual(await run(`[...document.querySelectorAll('body,button,article,dialog,label,h1,footer,select')].filter(e=>e.clientWidth && (e.scrollWidth>e.clientWidth+1 || e.getBoundingClientRect().right>innerWidth+1)).map(e=>e.outerHTML.slice(0,100))`),[]);
+   };
+   await fits(a);
+   await a.tap('#create');
+   await a.until("!$('#creating').hidden");
+   await fits(a);
+   await a("$('#nickname').value='Ada';$('#name').value='Friday';$('#enter').requestSubmit()");
+   await a.until("!!view");
+   await fits(a);
+   assert.ok(await a("$('#current').scrollHeight<=$('#current').clientHeight"));
+   const code=await a('view.code');
+   const b=await tab(url,'/?room='+code,width,height);
+   assert.equal(await b("$('#code').value"),code);
+   await b("$('#nickname').value='Leo';$('#enter').requestSubmit()");
+   await b.until('!!view');
+   assert.notEqual(await a('session.token'),await b('session.token'));
+   await b.tap('#current');
+   await b.until("$('#editor').open");
+   await fits(b);
+   await b("$('#title').value='X'.repeat(64);$('#artist').value='M83';$('#song').requestSubmit()");
+   await b.until('!!view.me.song');
+   await fits(b);
    await a.focus();
-   await a("$('#row1 .heart').click()");
-   await a.until("$('#row1 .heart').getAttribute('aria-pressed')==='"+Boolean(count)+"'");
-   await b.focus();
-   await b.until("$('#received').innerText.trim()==='"+count+"'");
-   if(count)assert.match(await b("$('#likes').textContent"),/Alex/);
-  }
-  await b("$('#edit').click();$('#share').elements.title.value='T'.repeat(64);$('#share').requestSubmit()");
-  await b.until("$('#received').innerText.trim()==='0' && !$('#music').open");
-  await a.focus();
-  await a.until("$('#row1 strong').textContent==='T'.repeat(64)");
-  assert.equal(await a('document.documentElement.scrollWidth'),width);
-  await a("$('#settings').click();$('#movement').elements.x.value=1500;$('#movement').requestSubmit()");
-  await a.until("!!$('.empty')");
-  await a("$('#settings').click();$('#reset').click()");
-  await a.until("!!$('#row1')");
-  await a("$('#visible').click()");
-  await a.until("!view.active && !!$('.empty')");
-  await a("$('#visible').click()");
-  await a.until("view.active");
-  await a("document.querySelector('[data-radius=\"20\"]').click()");
-  await a.until("document.querySelectorAll('article').length===2");
-  await a(`
-   window.original=window.fetch;
-   window.fetch=async (...args)=>{
-    const r=await original(...args);
-    const v=await r.json();
-    v.song.title='Lenta';
-    await new Promise(done=>setTimeout(done,1700));
-    return Response.json(v);
+   await a.until("!!$('article button')");
+   await fits(a);
+   await a.tap('article button');
+   await a.until("$('#detail').open");
+   await fits(a);
+   await a("$('#detail').close()");
+   if(width===320){
+    await b("$('#current').click();$('#title').value='Midnight City';$('#song').requestSubmit()");
+    await a.until("view.songs[0].title==='Midnight City'");
+    const shot=await send('Page.captureScreenshot',{format:'png'},a.session);
+    fs.writeFileSync(dir+'/room-'+lang+'.png',Buffer.from(shot.data,'base64'));
    }
-  `);
-  await a.until("$('#current strong').textContent==='Lenta'");
-  await a("window.fetch=original");
-  await a.until("$('#current strong').textContent==='Midnight City'");
+   await b.focus();
+   await b("$('#leave').click()");
+   await b.until('!session');
+   await b.close();
+   await a.focus();
+   await a.until('view.songs.length===0');
+   await a("$('#leave').click()");
+   await a.until('!session');
+  }
+  await a.close();
+  const lab=await tab(url,'/lab',width,height);
+  await lab("$('#demo').click()");
+  await lab.until("document.querySelectorAll('article').length===7");
+  await lab('scrollTo(0,document.documentElement.scrollHeight)');
+  await lab.until("$('article:last-child').getBoundingClientRect().bottom<=$('footer').getBoundingClientRect().top");
   server.kill();
   await stopped;
-  await a.until("$('#subtitle').textContent.includes('non raggiungibile')");
-  await a.close();
-  await b.close();
+  await lab.until("$('#status').textContent===t('network')");
+  await lab.close();
   console.log(width+' × '+height+' superato');
  }finally{
   if(!server.killed)server.kill();
