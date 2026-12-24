@@ -1,6 +1,7 @@
-mod lab;
-mod rooms;
-use axum::{Router, extract::DefaultBodyLimit, http::StatusCode, response::Html, routing::get};
+mod playback;
+mod web;
+
+use axum::{Router, extract::DefaultBodyLimit, http::StatusCode};
 async fn local_host(
     request: axum::extract::Request,
     next: axum::middleware::Next,
@@ -21,95 +22,31 @@ async fn local_host(
     {
         return Err((StatusCode::FORBIDDEN, "INVALID_HOST"));
     }
-    let response = next.run(request).await;
+    let mut response = next.run(request).await;
     if matches!(response.status().as_u16(), 400 | 413 | 415 | 422 | 405) {
         use axum::response::IntoResponse;
         return Ok((StatusCode::BAD_REQUEST, "INVALID_REQUEST").into_response());
+    }
+    let headers = response.headers_mut();
+    for (name, value) in [
+        ("cache-control", "no-store"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "no-referrer"),
+        (
+            "content-security-policy",
+            "default-src 'self'; img-src data:; base-uri 'none'; frame-ancestors 'none'",
+        ),
+    ] {
+        headers.insert(name, axum::http::HeaderValue::from_static(value));
     }
     Ok(response)
 }
 
 fn router() -> Router {
     Router::new()
-        .route("/", get(async || Html(include_str!("../web/index.html"))))
-        .route(
-            "/bricolage.woff2",
-            get(async || {
-                (
-                    [("content-type", "font/woff2")],
-                    &include_bytes!("../web/bricolage.woff2")[..],
-                )
-            }),
-        )
-        .route(
-            "/discoveries.js",
-            get(async || {
-                (
-                    [("content-type", "text/javascript; charset=utf-8")],
-                    include_str!("../web/discoveries.js"),
-                )
-            }),
-        )
-        .route(
-            "/app.js",
-            get(async || {
-                (
-                    [("content-type", "text/javascript; charset=utf-8")],
-                    include_str!("../web/app.js"),
-                )
-            }),
-        )
-        .route(
-            "/style.css",
-            get(async || {
-                (
-                    [("content-type", "text/css; charset=utf-8")],
-                    include_str!("../web/style.css"),
-                )
-            }),
-        )
-        .merge(rooms::routes())
+        .merge(web::routes())
+        .merge(playback::routes())
         .fallback(async || (StatusCode::NOT_FOUND, "NOT_FOUND"))
-        .route(
-            "/lab",
-            get(async || Html(include_str!("../web/index.html"))),
-        )
-        .route(
-            "/art.js",
-            get(async || {
-                (
-                    [("content-type", "text/javascript; charset=utf-8")],
-                    include_str!("../web/art.js"),
-                )
-            }),
-        )
-        .route(
-            "/i18n.js",
-            get(async || {
-                (
-                    [("content-type", "text/javascript; charset=utf-8")],
-                    include_str!("../web/i18n.js"),
-                )
-            }),
-        )
-        .route(
-            "/locales/en.json",
-            get(async || {
-                (
-                    [("content-type", "application/json; charset=utf-8")],
-                    include_str!("../web/locales/en.json"),
-                )
-            }),
-        )
-        .route(
-            "/locales/it.json",
-            get(async || {
-                (
-                    [("content-type", "application/json; charset=utf-8")],
-                    include_str!("../web/locales/it.json"),
-                )
-            }),
-        )
         .layer(DefaultBodyLimit::max(2048))
         .layer(axum::middleware::from_fn(local_host))
 }

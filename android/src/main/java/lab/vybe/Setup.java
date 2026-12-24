@@ -1,60 +1,286 @@
 package lab.vybe;
 
 import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputFilter;
+import android.view.Gravity;
+import android.view.View;
 import android.widget.*;
 
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.Set;
+
 public class Setup extends Activity {
+    private static final int LIME = 0xffd1fa68, DARK = 0xff131416, PANEL = 0xff232428;
+    private static final int WHITE = 0xfffafaf7, SOFT = 0xffabaeb5;
+    private static final int[] ICONS = {R.drawable.headphones, R.drawable.bloom,
+            R.drawable.star, R.drawable.cat};
+    private static final int[] LABELS = {R.string.avatar_0, R.string.avatar_1,
+            R.string.avatar_2, R.string.avatar_3};
+
+    private SharedPreferences prefs;
+    private LinearLayout layout;
+    private CheckBox adult;
+    private EditText name;
+    private TextView access, status, track;
+    private Button toggle;
+    private Set<String> selected;
+    private int avatar;
+    private boolean editing;
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setPadding(48,80,48,48);
-        TextView info = new TextView(this);
-        info.setText(R.string.info);
-        layout.addView(info);
-        Button settings = new Button(this);
-        settings.setText(R.string.settings);
-        settings.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)));
-        layout.addView(settings);
-        CheckBox enable = new CheckBox(this);
-        enable.setText(R.string.enable);
-        android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
-        enable.setChecked(prefs.getBoolean("enabled",false));
-        enable.setOnCheckedChangeListener((v,on) -> prefs.edit().putBoolean("enabled",on).apply());
-        layout.addView(enable);
-        EditText code = new EditText(this);
-        code.setHint(R.string.code);
-        code.setSingleLine(true);
-        layout.addView(code);
-        Button pair = new Button(this);
-        pair.setText(R.string.pair);
-        layout.addView(pair);
-        TextView status = new TextView(this);
-        layout.addView(status);
-        pair.setOnClickListener(v -> {
-            String pin = code.getText().toString().trim().toUpperCase(java.util.Locale.ROOT);
-            pair.setEnabled(false);
-            new Thread(() -> {
-                int result;
-                try {
-                    String reply = Bridge.request("pair", null, new org.json.JSONObject().put("code",pin));
-                    prefs.edit().putString("token", new org.json.JSONObject(reply).getString("token")).apply();
-                    result = R.string.connected;
-                } catch (Exception unavailable) {
-                    result = R.string.failed;
-                }
-                final int message = result;
-                runOnUiThread(() -> {
-                    status.setText(message);
-                    pair.setEnabled(true);
-                });
-            }).start();
-        });
+        prefs = Bridge.prefs(this);
+        selected = new HashSet<>(prefs.getStringSet("sources", Collections.emptySet()));
+        avatar = state == null ? prefs.getInt("avatar", 0) : state.getInt("avatar");
+        if (state != null) {
+            selected.clear();
+            Collections.addAll(selected, state.getStringArray("sources"));
+            editing = state.getBoolean("editing");
+        }
+        draw();
+        if (state != null && name != null) {
+            name.setText(state.getString("name"));
+            adult.setChecked(state.getBoolean("adult"));
+        }
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("avatar", avatar);
+        state.putBoolean("editing", editing);
+        state.putStringArray("sources", selected.toArray(new String[0]));
+        if (name != null) {
+            state.putString("name", name.getText().toString());
+            state.putBoolean("adult", adult.isChecked());
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        Bridge.observe(this::refresh);
+        refresh();
+    }
+
+    @Override protected void onPause() {
+        Bridge.observe(null);
+        super.onPause();
+    }
+
+    private int dp(int value) {
+        return Math.round(value * getResources().getDisplayMetrics().density);
+    }
+
+    private GradientDrawable rounded(int color) {
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(color);
+        shape.setCornerRadius(dp(22));
+        return shape;
+    }
+
+    private void add(View view, int gap) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(gap);
+        layout.addView(view, params);
+    }
+
+    private TextView text(int label, int size, int color, int gap) {
+        TextView view = new TextView(this);
+        if (label != 0) view.setText(label);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setLineSpacing(dp(2), 1f);
+        if (size >= 19) view.setTypeface(Typeface.DEFAULT_BOLD);
+        add(view, gap);
+        return view;
+    }
+
+    private Button button(int label, boolean primary) {
+        Button view = new Button(this);
+        view.setText(label);
+        view.setAllCaps(false);
+        view.setTextSize(16);
+        view.setTextColor(primary ? DARK : LIME);
+        view.setBackground(rounded(primary ? LIME : PANEL));
+        view.setMinHeight(dp(52));
+        add(view, 14);
+        return view;
+    }
+
+    private void draw() {
         ScrollView scroll = new ScrollView(this);
+        scroll.setFitsSystemWindows(true);
+        layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setPadding(dp(22), dp(28), dp(22), dp(36));
+        layout.setFocusableInTouchMode(true);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.brand);
+        logo.setContentDescription(getString(R.string.app_name));
+        logo.setScaleType(ImageView.ScaleType.FIT_START);
+        layout.addView(logo, dp(115), dp(32));
+        boolean enrolled = prefs.getBoolean("adult", false);
+        if (enrolled && !editing) {
+            name = null;
+            TextView user = text(0, 25, WHITE, 24);
+            user.setText(prefs.getString("name", ""));
+            user.setGravity(Gravity.CENTER_VERTICAL);
+            user.setCompoundDrawablePadding(dp(12));
+            user.setCompoundDrawablesWithIntrinsicBounds(ICONS[avatar], 0, 0, 0);
+            track = text(0, 23, WHITE, 20);
+            track.setBackground(rounded(PANEL));
+            track.setPadding(dp(18), dp(18), dp(18), dp(18));
+            status = text(0, 15, LIME, 10);
+            toggle = button(R.string.pause, true);
+            toggle.setOnClickListener(v -> {
+                if (prefs.getBoolean("enabled", false)) share(false);
+                else start();
+            });
+            button(R.string.edit, false).setOnClickListener(v -> edit(true));
+        } else {
+            toggle = null;
+            profile(enrolled);
+        }
+
+        text(R.string.sources, 20, WHITE, 26);
+        text(R.string.sources_info, 15, SOFT, 6);
+        for (Music.Source source : Music.Source.values()) {
+            CheckBox box = new CheckBox(this);
+            box.setText(source.label);
+            box.setMinHeight(dp(48));
+            box.setChecked(selected.contains(source.pkg));
+            box.setOnCheckedChangeListener((v, checked) -> {
+                if (checked) selected.add(source.pkg);
+                else selected.remove(source.pkg);
+                if (enrolled) share(!selected.isEmpty() && prefs.getBoolean("enabled", false));
+            });
+            add(box, 0);
+        }
+
+        text(R.string.access, 20, WHITE, 20);
+        text(R.string.info, 15, SOFT, 6);
+        access = text(0, 15, LIME, 10);
+        button(R.string.settings, false).setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
+            } catch (ActivityNotFoundException missing) {
+                explain(R.string.unavailable);
+            }
+        });
+        if (!enrolled) button(R.string.enable, true).setOnClickListener(v -> start());
+        text(R.string.account, 14, SOFT, 24);
         scroll.addView(layout);
         setContentView(scroll);
+        refresh();
+    }
+
+    private void edit(boolean open) {
+        editing = open;
+        avatar = prefs.getInt("avatar", 0);
+        draw();
+    }
+
+    private void save() {
+        String value = Music.field(name.getText().toString());
+        if (value.isEmpty()) {
+            explain(R.string.invalid_name);
+            return;
+        }
+        prefs.edit().putString("name", value).putInt("avatar", avatar).apply();
+        edit(false);
+        Bridge.configure(this);
+    }
+
+    private void profile(boolean enrolled) {
+        text(enrolled ? R.string.edit : R.string.intro, 29, WHITE, 22);
+        adult = new CheckBox(this);
+        adult.setText(R.string.adult);
+        adult.setMinHeight(dp(48));
+        adult.setChecked(enrolled);
+        if (!enrolled) add(adult, 8);
+        name = new EditText(this);
+        name.setHint(R.string.name);
+        name.setSingleLine(true);
+        name.setFilters(new InputFilter[]{new InputFilter.LengthFilter(24)});
+        name.setText(prefs.getString("name", ""));
+        add(name, 6);
+        text(R.string.choose, 19, WHITE, 18);
+        LinearLayout row = new LinearLayout(this);
+        add(row, 10);
+        for (int i = 0; i < ICONS.length; i++) {
+            ImageButton item = new ImageButton(this);
+            item.setImageResource(ICONS[i]);
+            item.setContentDescription(getString(LABELS[i]));
+            item.setPadding(dp(6), dp(6), dp(6), dp(6));
+            item.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            item.setOnClickListener(v -> {
+                avatar = row.indexOfChild(v);
+                highlight(row);
+            });
+            row.addView(item, new LinearLayout.LayoutParams(0, dp(68), 1));
+        }
+        highlight(row);
+        if (enrolled) {
+            button(R.string.save, true).setOnClickListener(v -> save());
+            button(R.string.cancel, false).setOnClickListener(v -> edit(false));
+        }
+    }
+
+    private void highlight(LinearLayout row) {
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View item = row.getChildAt(i);
+            item.setSelected(i == avatar);
+            item.setBackground(rounded(i == avatar ? LIME : DARK));
+        }
+    }
+
+    private void explain(int message) {
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show();
+    }
+
+    private void start() {
+        if (name != null && (!adult.isChecked() || Music.field(name.getText().toString()).isEmpty())) {
+            explain(R.string.invalid);
+            return;
+        }
+        if (selected.isEmpty()) {
+            explain(R.string.missing);
+            return;
+        }
+        if (!Bridge.hasAccess()) {
+            explain(R.string.permission);
+            return;
+        }
+        if (name != null) {
+            prefs.edit().putString("name", Music.field(name.getText().toString()))
+                    .putInt("avatar", avatar).putBoolean("adult", true).apply();
+            draw();
+        }
+        share(true);
+    }
+
+    private void share(boolean enabled) {
+        prefs.edit().putStringSet("sources", new HashSet<>(selected))
+                .putBoolean("enabled", enabled).apply();
+        Bridge.configure(this);
+    }
+
+    private void refresh() {
+        access.setText(Bridge.hasAccess() ? R.string.connected : R.string.waiting);
+        if (toggle == null) return;
+        boolean enabled = prefs.getBoolean("enabled", false);
+        toggle.setText(enabled ? R.string.pause : R.string.resume);
+        Music.Song song = Bridge.current();
+        if (song != null) track.setText(getString(R.string.track, song.title(), song.artist()));
+        else track.setText(!enabled ? R.string.paused :
+                Bridge.hasAccess() ? R.string.sharing : R.string.permission);
+        status.setText(Bridge.status());
     }
 }

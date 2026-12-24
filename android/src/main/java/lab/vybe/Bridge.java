@@ -1,85 +1,190 @@
 package lab.vybe;
 
 import android.content.ComponentName;
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.media.MediaMetadata;
-import android.media.session.*;
+import android.media.session.MediaController;
+import android.media.session.MediaSessionManager;
+import android.media.session.PlaybackState;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.notification.NotificationListenerService;
-import java.net.*;
-import java.util.concurrent.*;
-import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class Bridge extends NotificationListenerService {
-    private ScheduledExecutorService worker;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
+    private static Bridge connected;
+    private static volatile long revision;
+    private static int status = R.string.waiting;
+    private static Music.Song current;
+    private static Runnable observer;
+    private static Runnable timer;
+
+    private MediaSessionManager manager;
+    private final List<MediaController> players = new ArrayList<>();
+    private boolean watching;
+    private final MediaSessionManager.OnActiveSessionsChangedListener sessions = this::attach;
+    private final Runnable changed = () -> sync(this);
+    private final MediaController.Callback callback = new MediaController.Callback() {
+        @Override public void onMetadataChanged(MediaMetadata data) { schedule(); }
+        @Override public void onPlaybackStateChanged(PlaybackState state) { schedule(); }
+        @Override public void onSessionDestroyed() { reload(); }
+    };
+
+    static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("vybe", MODE_PRIVATE);
+    }
+
+    static void observe(Runnable listener) { observer = listener; }
+    static int status() { return status; }
+    static Music.Song current() { return current; }
+    static boolean hasAccess() { return connected != null; }
 
     @Override public void onListenerConnected() {
-        stopPolling();
-        worker = Executors.newSingleThreadScheduledExecutor();
-        worker.scheduleWithFixedDelay(this::sync, 0, 3, TimeUnit.SECONDS);
+        connected = this;
+        manager = getSystemService(MediaSessionManager.class);
+        configure(this);
     }
 
-    private void stopPolling() {
-        if (worker != null) worker.shutdownNow();
-    }
-    @Override public void onListenerDisconnected() { stopPolling(); }
-    @Override public void onDestroy() { stopPolling(); super.onDestroy(); }
+    @Override public void onListenerDisconnected() { disconnect(); }
+    @Override public void onDestroy() { disconnect(); super.onDestroy(); }
 
-    private String field(MediaMetadata data, String key) {
-        String raw = data.getString(key);
-        if (raw == null) return "";
-        String value = raw.replaceAll("\\p{Cntrl}", " ").trim();
-        return value.substring(0, value.offsetByCodePoints(0,
-            Math.min(64, value.codePointCount(0, value.length()))));
+    private void disconnect() {
+        if (connected != this) return;
+        connected = null;
+        stopWatching();
+        sync(this);
     }
 
-    private Object currentSong() throws Exception {
-        MediaSessionManager manager = getSystemService(MediaSessionManager.class);
-        for (MediaController player : manager.getActiveSessions(new ComponentName(this, Bridge.class))) {
+    static void configure(Context context) {
+        if (connected != null) {
+            connected.stopWatching();
+            if (prefs(context).getBoolean("enabled", false)) {
+                connected.startWatching();
+                return;
+            }
+        }
+        sync(context);
+    }
+
+    private void startWatching() {
+        try {
+            manager.addOnActiveSessionsChangedListener(sessions,
+                    new ComponentName(this, Bridge.class), MAIN);
+            watching = true;
+            reload();
+        } catch (SecurityException denied) {
+            disconnect();
+        }
+    }
+
+    private void reload() {
+        if (!watching) return;
+        try {
+            attach(manager.getActiveSessions(new ComponentName(this, Bridge.class)));
+        } catch (SecurityException denied) {
+            disconnect();
+        }
+    }
+
+    private void stopWatching() {
+        if (watching) manager.removeOnActiveSessionsChangedListener(sessions);
+        watching = false;
+        detach();
+    }
+
+    private void detach() {
+        MAIN.removeCallbacks(changed);
+        for (MediaController player : players) player.unregisterCallback(callback);
+        players.clear();
+    }
+
+    private void attach(List<MediaController> active) {
+        if (!watching) return;
+        detach();
+        Set<String> selected = prefs(this).getStringSet("sources", Collections.emptySet());
+        if (active != null) {
+            for (MediaController player : active) {
+                if (!Music.allowed(player.getPackageName(), selected)) continue;
+                players.add(player);
+                player.registerCallback(callback, MAIN);
+            }
+        }
+        sync(this);
+    }
+
+    private void schedule() {
+        if (!watching) return;
+        MAIN.removeCallbacks(changed);
+        MAIN.postDelayed(changed, 250);
+    }
+
+    private Music.Song readSong() {
+        for (MediaController player : players) {
             PlaybackState state = player.getPlaybackState();
             if (state == null || state.getState() != PlaybackState.STATE_PLAYING) continue;
             MediaMetadata data = player.getMetadata();
             if (data == null) continue;
-            String title = field(data, MediaMetadata.METADATA_KEY_TITLE);
-            String artist = field(data, MediaMetadata.METADATA_KEY_ARTIST);
-            if (artist.isEmpty()) artist = field(data, MediaMetadata.METADATA_KEY_ALBUM_ARTIST);
-            if (!title.isEmpty() && !artist.isEmpty())
-                return new JSONObject().put("title", title).put("artist", artist).put("cover", 0);
+            Music.Song song = Music.song(data.getString(MediaMetadata.METADATA_KEY_TITLE),
+                    data.getString(MediaMetadata.METADATA_KEY_ARTIST),
+                    data.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST),
+                    data.getString(MediaMetadata.METADATA_KEY_GENRE),
+                    data.getString(MediaMetadata.METADATA_KEY_MEDIA_ID));
+            if (song != null) return song;
         }
-        return JSONObject.NULL;
+        return null;
     }
 
-    static String request(String path, String token, Object body) throws Exception {
-        URL url = new URL("http://127.0.0.1:4317/api/bridge/" + path);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
-        try {
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(1500);
-            conn.setRequestMethod(token == null ? "POST" : "PUT");
-            if (token != null) conn.setRequestProperty("Authorization", "Bearer " + token);
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type","application/json");
-            try (java.io.OutputStream out = conn.getOutputStream()) {
-                out.write(body.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-            try (java.io.BufferedReader reader = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(conn.getInputStream(), "UTF-8"))) {
-                return reader.readLine();
-            }
-        } finally { conn.disconnect(); }
+    private static void display(int message) {
+        status = message;
+        if (observer != null) observer.run();
     }
 
-    private void sync() {
-        android.content.SharedPreferences prefs = getSharedPreferences("bridge", MODE_PRIVATE);
-        String token = prefs.getString("token", null);
-        if (token == null || !prefs.getBoolean("enabled", false)) return;
-        try {
-            Object song = currentSong();
-            if (!Thread.currentThread().isInterrupted() && prefs.getBoolean("enabled", false)
-                    && token.equals(prefs.getString("token", null))) {
-                request("playback", token, song);
-            }
-        } catch (Exception unavailable) {
-            // Il server rimuove automaticamente gli ascolti scaduti.
+    // Main-thread state transitions invalidate queued tracks before a pause or source change.
+    private static void sync(Context context) {
+        Context app = context.getApplicationContext();
+        SharedPreferences settings = prefs(app);
+        long version = ++revision;
+        if (timer != null) MAIN.removeCallbacks(timer);
+        boolean sharing = connected != null && settings.getBoolean("enabled", false);
+        Music.Song song = sharing ? connected.readSong() : null;
+        current = song;
+        if (!settings.getBoolean("adult", false)) {
+            display(R.string.waiting);
+            return;
         }
+        String name = settings.getString("name", "");
+        int avatar = settings.getInt("avatar", 0);
+        display(R.string.syncing);
+        NETWORK.execute(() -> {
+            if (revision != version) return;
+            try {
+                Device.send(name, avatar, sharing, song);
+                MAIN.post(() -> {
+                    if (revision != version) return;
+                    display(!sharing ? R.string.paused : song == null ? R.string.ready : R.string.sent);
+                    if (song != null) later(app, 45000);
+                });
+            } catch (Exception unavailable) {
+                MAIN.post(() -> {
+                    if (revision != version) return;
+                    display(R.string.failed);
+                    later(app, 15000);
+                });
+            }
+        });
+    }
+
+    private static void later(Context app, int delay) {
+        timer = () -> sync(app);
+        MAIN.postDelayed(timer, delay);
     }
 }

@@ -1,0 +1,11 @@
+<resources>
+    <style name="Vybe" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">#D1FA68</item>
+        <item name="android:windowBackground">#131416</item>
+        <item name="android:colorBackground">#131416</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:textColorPrimary">#FAFAF7</item>
+        <item name="android:navigationBarColor">#131416</item>
+        <item name="android:statusBarColor">#131416</item>
+    </style>
+</resources>

@@ -33,100 +33,19 @@ nav,.tools,article,#current{display:flex;align-items:center;gap:12px}
 nav,.tools{justify-content:space-between;flex-wrap:wrap}
 nav,main,footer{padding:var(--gap)}
 .brand svg{width:93px;color:var(--accent)}
-select,input{background:var(--lift);border:1px solid #ffffff25;border-radius:14px;padding:12px;color:inherit;font:inherit;min-width:0}
-main{padding-bottom:180px}
-h1{font-size:clamp(34px,9vw,48px);letter-spacing:-.045em;line-height:1.04;margin:16px 0}
-#entry h1{margin-bottom:32px}
-h2{font-size:24px;margin:24px 0 12px}
-label,p,small{color:var(--soft)}
-input,form button,dialog button,#demo{display:block;width:100%}
-input{margin:6px 0 16px}
-.primary{border-radius:28px;padding:14px;background:var(--accent);color:var(--bg);margin:10px 0}
-#roomCode,#invite,#pin,#current small{color:var(--accent)}
-#status:not(:empty),[role=alert]{color:var(--heart);margin:8px 0}
-.tools{gap:6px;font-size:14px;margin-top:8px}
-article{border-bottom:var(--line);padding:10px 0}
-article button,#current{width:100%;text-align:left;justify-content:flex-start;gap:14px}
-.cover{width:62px;border-radius:12px;flex:none}
-strong,small{display:block}
-strong{font-size:18px}
-small{font-weight:450;font-size:15px;margin-top:4px}
-body,dialog{overflow-wrap:anywhere}
-footer{position:fixed;bottom:0;left:0;right:0;max-width:510px;margin:auto;background:var(--lift);padding-bottom:calc(var(--gap) + var(--bottom));border-radius:22px 22px 0 0}
-#current{max-height:92px;overflow:auto}
-#current .cover{width:50px}
-dialog{background:var(--bg);color:inherit;width:min(460px,95vw);padding:16px;border:var(--line);border-radius:24px}
-dialog::backdrop{background:#000b}
-.close{float:right;width:auto;color:var(--accent)}
-#covers{display:flex;gap:6px;flex-wrap:wrap}
-#covers button{width:46px}
-#covers img{width:100%}
-#covers [aria-pressed=true]{outline:3px solid var(--accent);border-radius:12px}
-#detail img{width:100%}
-button:disabled{opacity:.55}
-.avatar{width:48px;height:48px;flex:none}
-#current strong,#current small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#current span{min-width:0}
-summary{cursor:pointer;padding:12px 0;color:var(--soft)}
-dl{background:var(--lift);border-radius:16px;margin:0;padding:14px}
-dl div{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
-dd{color:var(--accent);font-weight:700;margin:0}
-.hint,#received{font-size:14px;line-height:1.35;margin-bottom:10px}
-#received{color:var(--heart)}
-article button:first-child{min-width:0;flex:1}
-article button>span{min-width:0}
-.listener{display:flex;align-items:center;gap:6px;margin-top:6px;color:var(--accent);font-size:14px}
-.listener .avatar{width:26px;height:26px}
-.sr{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
-.note{width:44px;height:44px;justify-content:center;border-radius:24px;color:var(--heart);background:var(--lift)}
-.note svg:not(.avatar){stroke:none;fill:currentColor}
-.note[aria-pressed=true]{color:var(--bg);background:var(--heart)}
-#detail .note{display:flex;width:100%;margin-top:16px}
-#detail .listener{font-weight:600}
-#detail strong{margin-top:10px}
-@media (max-height:650px){
- nav{padding-block:8px}
- main{padding-top:0}
- #room h1{margin:8px 0}
- .tools{margin-top:0}
- #room h2{margin:10px 0 6px}
- .hint{margin-bottom:4px}
- footer{padding-top:10px}
- #received{margin-bottom:5px}
-}
-#received{min-height:44px;margin:0;width:100%;justify-content:flex-start}
-footer{padding-top:2px}
-#reason{min-height:2em}
-#mail h2,#confirmNote h2{margin-top:8px}
-#mail p,#confirmNote p{line-height:1.35;margin:10px 0}
-#disclosure,#feedback,.names{color:var(--accent)}
-#tabs{display:flex;gap:4px;clear:both}
-#tabs button{flex:1;padding:6px 3px;border-radius:12px;font-size:14px}
-#tabs [aria-pressed=true]{color:var(--bg);background:var(--accent)}
-.card{background:var(--lift);border-radius:16px;margin:12px 0;padding:14px}
-.snippet{display:flex;gap:10px;align-items:center;margin-bottom:12px}
-.snippet .cover{width:46px}
-.snippet span{min-width:0}
-.snippet strong{font-size:16px}
-.card .primary{margin-bottom:0}
-.card .withdraw{color:var(--heart)}
-.card small{font-size:14px}
-#detail p{margin:12px 0}
-#confirmNote .snippet{clear:both}
-.footTools{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}
-.footTools #received{width:auto}
-.library{color:var(--accent)}
-#entry .library{width:100%;margin-top:16px;border-top:var(--line);padding-top:16px}
-#discoveries h2,#confirmClear h2{margin:8px 0 12px;letter-spacing:-.03em}
-#collectionInfo{clear:both;font-size:14px;line-height:1.35}
-#collectionStatus:not(:empty){margin-top:12px;color:var(--accent)}
-#savedTracks{margin:16px 0}
-.discovery{padding:14px 0;border-bottom:var(--line)}
-.discovery .snippet{margin:0}
-.discovery .cover{width:56px}
-.discovery .meta{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
-.meta small{font-size:13px;margin:0}
-.meta time{display:block;color:var(--soft);margin-top:2px}
-.meta button{width:auto;font-size:14px;color:var(--heart);flex:none}
-#clearCollection,#removeAll{color:var(--heart);background:var(--lift);border-radius:24px}
-#cancelClear{margin:12px 0}
+
+h1{font-size:34px;letter-spacing:-.03em;line-height:1.1}
+h2{font-size:21px}
+main{padding-top:8px;padding-bottom:calc(var(--gap) + var(--bottom))}
+.soft{color:var(--soft);line-height:1.4;margin-top:8px}
+#language{color:var(--accent);padding:0 6px}
+#status:not(:empty){margin-top:18px;color:var(--heart)}
+#list{margin-top:18px}
+#empty{margin-top:28px;padding:22px;border-radius:22px;background:var(--lift)}
+article{padding:12px 0;border-bottom:var(--line)}
+article div{flex:1;min-width:0;overflow-wrap:anywhere}
+article strong,article small{display:block}
+article strong{font-size:18px;line-height:1.2}
+article small{color:var(--soft);font-size:15px;margin-top:4px}
+.cover{width:64px;border-radius:12px;flex:none}
+.avatar{width:42px;height:42px;flex:none}
