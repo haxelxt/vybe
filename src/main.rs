@@ -1,3 +1,5 @@
+mod blocks;
+mod contacts;
 mod grid;
 mod nearby;
 mod playback;

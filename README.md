@@ -19,7 +19,7 @@ Da sinistra: **Intorno a te** e la chat nell'app Android, qui in inglese, e la p
 | Fase | Stato | Cosa c'è e cosa manca |
 |---|---|---|
 | 1. App Android e invio dei brani | Provata nell'emulatore, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
-| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Celle di circa 100 metri, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
+| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Celle di circa 100 metri, limite all'esplorazione, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
 | 3. Notifiche delle note | Provata nell'emulatore, da provare su un telefono | Avviso per note e messaggi mentre condividi, entro circa 30 secondi a telefono attivo |
 | 4. Chat | Provata nell'emulatore, da provare su un telefono | Chat di testo, blocco, sblocco e segnalazione |
 | 5. Prova tra amici | Da fare | Il server risponde solo in locale, senza HTTPS, inviti o limiti di frequenza |
@@ -50,7 +50,7 @@ flowchart TD
     end
     subgraph computer["Computer, solo 127.0.0.1:4317"]
         playback["playback.rs<br/>profili e ascolti"]
-        nearby["nearby.rs<br/>celle, affinità, note e chat"]
+        nearby["nearby.rs<br/>affinità, note, chat e blocchi"]
         memory[("Memoria<br/>max 256 installazioni")]
         playback <--> memory
         nearby <--> memory
@@ -107,7 +107,7 @@ stateDiagram-v2
     Profilo --> [*]: 24 ore senza richieste
 ```
 
-Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. Le 24 ore ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Contano invece solo gli invii del brano per i 100 secondi. L'eliminazione avviene al primo aggiornamento successivo di un telefono qualsiasi. L'arresto del server cancella subito tutto.
+Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. Le 24 ore ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Contano invece solo gli invii del brano per i 100 secondi. L'eliminazione avviene al primo aggiornamento successivo di un telefono qualsiasi. I blocchi restano. L'arresto del server cancella subito tutto.
 
 ### Identità del telefono
 
@@ -145,6 +145,9 @@ L'elenco mostra al massimo 60 persone.
 
 - **Reciprocità.** Vedi gli altri solo mentre condividi anche tu.
 - **Celle.** Il server converte subito la posizione in una cella di circa 100 metri di lato e non conserva le coordinate. Vedi chi sta nella tua cella o in una delle otto intorno: sempre entro 100 metri, mai oltre circa 280. In mezzo dipende da dove cadono i confini. Lungo rare linee est-ovest, dove cambia il numero di colonne, si arriva a circa 365.
+- **Confini.** Quando una persona passa in un'altra cella, gli elenchi cambiano dopo 15-45 secondi. Il ritardo è casuale, estratto una volta per passaggio e uguale per tutti: ripetere la richiesta o usare più telefoni non rivela il momento esatto. La prima posizione, la pausa e il blocco hanno effetto subito.
+- **Limite all'esplorazione.** Ogni posizione mostra nove celle. Un'installazione può vederne 80 subito, poi altre 320 all'ora; quelle viste nell'ultima ora non contano. A piedi non si raggiunge mai, in auto o in treno sì: l'elenco si svuota, gli altri non ti vedono e l'app lo spiega finché il limite non si ricarica. Le chat continuano. La pausa non lo azzera.
+- **ID.** Dopo un'ora in cui una persona non compare nel tuo elenco, al nuovo incontro ha un ID diverso. Resta lo stesso se tra voi c'è una nota, una chat o un blocco. I vecchi ID servono solo a bloccare e segnalare, per 30 giorni.
 - **Spostamenti.** Sono ammessi fino a 300 km/h, più 300 metri per gli errori del GPS. Uno spostamento più rapido viene ignorato: resta valida la cella precedente, senza rinnovarne la scadenza.
 - **Posizione.** Serve quella precisa e resta valida 10 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. Chi si allontana può quindi restare in elenco fino a 10 minuti. La pausa ti toglie subito dagli elenchi. L'ultima cella resta al server fino a un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 
@@ -200,9 +203,9 @@ stateDiagram-v2
 
 - **Nota.** Una sola per persona, di 280 caratteri al massimo, finché non risponde. Chi la riceve può rispondere, ignorarla o bloccare. Chi l'ha scritta non viene avvisato se è ignorata.
 - **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
-- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, anche se nel frattempo si è allontanato.
-- **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
-- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Il server scrive nel terminale motivo, codici interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Non la esclude: per ora decide chi gestisce il server.
+- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono e poi tornano, ma non oltre l'arresto del server. Il limite è di 200 blocchi a persona e 20.000 in tutto: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
+- **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. Chi è stato bloccato in due incontri con ID diversi compare due volte e va sbloccato due volte: unire le voci rivelerebbe che è la stessa persona. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
+- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server scrive nel terminale motivo, codici interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Non la esclude: per ora decide chi gestisce il server.
 
 ### Notifiche
 
@@ -234,7 +237,7 @@ node tests/simula.mjs 60       # demo di 60 secondi
 node tests/simula.mjs --prova  # prova automatica con esito
 ```
 
-La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 60 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. La prova automatica usa un server isolato e verifica ordine, pausa, vicinanza, spostamenti impossibili, ID opachi, note, segnalazione, sblocco, dati non validi, limite di 256 installazioni e riavvio.
+La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 60 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. La prova automatica dura circa un minuto, usa un server isolato e verifica ordine, pausa, vicinanza, ritardo ai confini, spostamenti impossibili, ID opachi, note, segnalazione, sblocco, dati non validi, limite di 256 installazioni e riavvio.
 
 I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non viene eseguito. Per quello serve l'emulatore.
 
@@ -243,14 +246,14 @@ I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non
 ```powershell
 node tests/emulatore.mjs          # apre l'emulatore, da usare a mano
 node tests/emulatore.mjs --altro  # secondo telefono, con il primo già aperto
-node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 5 minuti
+node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 11 minuti
 ```
 
 Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubblica una sessione multimediale senza audio. Per farsi riconoscere usa l'identificativo di Deezer: in VYBE seleziona Deezer e non installarla su un telefono personale.
 
 Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi provare note e chat. Chiudi per ultimo il primo: tiene acceso il server.
 
-La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
+La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
 
 Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-35`, `build-tools;34.0.0`, `emulator` e `system-images;android-35;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 
@@ -280,15 +283,15 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 |---|---|---|
 | `PUT /api/me/playback` | `Bearer`, 64 cifre esadecimali minuscole | Aggiorna profilo e brano del telefono |
 | `GET /api/me/playback` | La stessa | Rilegge i propri dati |
-| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni e persone bloccate |
+| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni e persone bloccate. `limited` è `true` oltre il limite all'esplorazione |
 | `POST /api/people/{id}/note` | La stessa | Scrive una nota o un messaggio: `{"text":"Ciao"}` |
 | `POST /api/people/{id}/ignore` | La stessa | Ignora la nota ricevuta |
-| `POST /api/people/{id}/block` | La stessa | Blocca la persona |
+| `POST /api/people/{id}/block` | La stessa | Blocca la persona. 507 se è stato raggiunto il limite di blocchi |
 | `POST /api/people/{id}/unblock` | La stessa | Toglie il proprio blocco |
-| `POST /api/people/{id}/report` | La stessa | Segnala e blocca: `{"reason":"spam"}`, oppure `harassment`, `minor`, `other` |
+| `POST /api/people/{id}/report` | La stessa | Segnala e blocca: `{"reason":"spam"}`, oppure `harassment`, `minor`, `other`. Con 507 la segnalazione è registrata, il blocco no |
 | `GET /api/live` | Nessuna | Elenca titolo, artista e avatar degli ascolti attivi, dal più recente |
 
-`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby` e vale finché esistono entrambi i profili. Con un ID inesistente, o ricevuto da un altro telefono, la risposta è 404.
+`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby`. Dopo un'ora senza comparire vale solo per `block`, `unblock` e `report`, fino a 30 giorni dall'ultima comparsa: le risposte sono identiche che la persona sia vicina, lontana o senza più un profilo, e il blocco mostra avatar e brano di allora. Il server ricorda fino a 2.000 incontri per telefono e 100.000 in tutto; oltre elimina i più vecchi. Con un ID inesistente, scaduto o ricevuto da un altro telefono, la risposta è 404.
 
 Esempio di corpo per il `PUT`. Senza un brano, `song` è `null`:
 
@@ -310,8 +313,10 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 |---|---|
 | [src/main.rs](src/main.rs) | Avvio, controllo dell'host e intestazioni di sicurezza |
 | [src/playback.rs](src/playback.rs) | API, validazione, scadenze ed elenco degli ascolti |
-| [src/grid.rs](src/grid.rs) | Celle, vicinanza e controllo degli spostamenti |
-| [src/nearby.rs](src/nearby.rs) | Persone vicine, affinità, note, chat, blocco e segnalazione |
+| [src/grid.rs](src/grid.rs) | Celle, vicinanza, ritardo ai confini, controllo degli spostamenti e limite all'esplorazione |
+| [src/contacts.rs](src/contacts.rs) | Incontri e ID temporanei |
+| [src/blocks.rs](src/blocks.rs) | Blocchi, indipendenti dai profili |
+| [src/nearby.rs](src/nearby.rs) | Persone vicine, affinità, note, chat e segnalazione |
 | [src/web.rs](src/web.rs) | File della pagina incorporati nel server |
 | [web](web) | Pagina In ascolto, in italiano e inglese |
 | [android/src/main](android/src/main) | App Android, in italiano e inglese |

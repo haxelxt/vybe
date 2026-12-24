@@ -1,7 +1,7 @@
 // Prova l'app Android vera in un emulatore, con un lettore musicale finto e il server locale.
 //   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
 //   node tests/emulatore.mjs --altro   apre un secondo telefono sullo stesso server, per provare note e chat
-//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 5 minuti
+//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 11 minuti
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
@@ -135,11 +135,20 @@ function nodes(){
 }
 const find=label=>nodes().find(n=>n.visible&&(n.text===label||n['content-desc']===label||n.hint===label||n['resource-id'].endsWith('/'+label)));
 
-// Cerca verso il basso, poi verso l'alto.
+// Cerca verso il basso, poi verso l'alto. Un pulsante che sporge appena in alto finisce sotto
+// la barra di stato, che riceverebbe il tocco al suo posto.
+const STATUS_BAR=80;
+// La tastiera copre i pulsanti e uiautomator non lo segnala. Se è aperta, Indietro chiude solo quella.
+const keyboard=()=>shell('dumpsys','input_method').includes('mInputShown=true');
 async function tap(label){
+ if(keyboard()){
+  shell('input','keyevent','BACK');
+  await until('chiusura della tastiera',()=>!keyboard());
+  await wait(400);
+ }
  for(let n=0;n<14;n++){
   const node=find(label);
-  if(node){shell('input','tap',node.x,node.y);await wait(400);return}
+  if(node&&node.y>STATUS_BAR){shell('input','tap',node.x,node.y);await wait(400);return}
   const [from,to]=n<7?[1300,700]:[700,1300];
   shell('input','swipe',540,from,540,to,300);
   await wait(300);
@@ -312,6 +321,19 @@ async function check(server){
   await step('app musicale deselezionata',async()=>{
    await tap('Deezer');await shows(null);
    await tap('Deezer');await tap(t.resume);await shows(one);
+  });
+  await step('troppe zone in poco tempo: un messaggio chiaro, poi torna da solo',async()=>{
+   const go=place=>adb('emu','geo','fix',String(place.lon),String(place.lat));
+   shell('input','keyevent','BACK'); // Dal profilo a Intorno a te.
+   await until('posizione attiva',()=>!!find(t.alone),40);
+   // Circa 270 km/h: la velocità è ammessa, le zone nuove no.
+   for(let n=1;n<=12;n++){go(north(n*300));await wait(4000)}
+   await until('limite raggiunto',()=>!!find(t.limited),50);
+   assert.ok(!find(t.offline));
+   screenshot('limite');
+   // Le zone già viste sono gratuite: basta tornare indietro.
+   go(here);
+   await until('di nuovo attivo',()=>!!find(t.alone),120);
   });
   await step('permesso revocato',async()=>{
    shell('cmd','notification','disallow_listener',LISTENER);

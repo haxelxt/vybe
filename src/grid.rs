@@ -1,6 +1,7 @@
 //! Positions as cells of about 100 metres: nothing more precise is ever kept.
 use serde::Deserialize;
 use std::{
+    collections::{HashMap, VecDeque},
     f64::consts::PI,
     time::{Duration, Instant},
 };
@@ -15,6 +16,13 @@ const TRAIL_TTL: Duration = Duration::from_secs(60 * 60);
 // A fast train, in metres per second, plus the error of two GPS fixes.
 const SPEED: f64 = 300.0 / 3.6;
 const SLACK: f64 = 300.0;
+// Cells a phone may look at: at once, and more with every hour. Each position shows
+// nine of them. Walking for an hour takes fewer, even with fixes 100 metres off;
+// four square kilometres take 400.
+const CELLS: f64 = 80.0;
+const CELLS_PER_HOUR: f64 = 320.0;
+// Looking again within this time is free.
+const REMEMBERED: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -96,15 +104,35 @@ impl Cell {
     }
 }
 
-/// The last credible cell of a phone.
+// Crossing the edge of a cell shows later, by a time drawn once for each crossing.
+const DELAY: Duration = Duration::from_secs(15);
+const DELAY_SPREAD: Duration = Duration::from_secs(30);
+
+fn delay() -> Duration {
+    let mut bytes = [0; 4];
+    getrandom::fill(&mut bytes).expect("Nessuna fonte di numeri casuali");
+    DELAY + DELAY_SPREAD.mul_f64(f64::from(u32::from_le_bytes(bytes)) / f64::from(u32::MAX))
+}
+
+/// From when a phone counts as being in a cell, or in none beyond its budget.
 #[derive(Clone, Copy)]
+struct Crossing {
+    to: Option<Cell>,
+    due: Instant,
+}
+
+/// The last credible cell of a phone, and those the others are told about.
+#[derive(Clone)]
 pub struct Trail {
-    pub cell: Cell,
+    cell: Cell,
     at: Instant,
     // Metres it may cover at once, on top of those the elapsed time allows.
     slack: f64,
     // False after a pause: the cell only serves to disprove a jump.
-    pub shown: bool,
+    shown: bool,
+    // In order. The last one due is where the phone counts as being, for its own
+    // list and for everybody else's.
+    crossings: VecDeque<Crossing>,
 }
 
 impl Trail {
@@ -114,6 +142,7 @@ impl Trail {
             at: now,
             slack: SLACK,
             shown: true,
+            crossings: VecDeque::new(),
         }
     }
 
@@ -123,6 +152,43 @@ impl Trail {
 
     pub fn expired(&self, now: Instant) -> bool {
         now.duration_since(self.at) >= TRAIL_TTL
+    }
+
+    fn place(&self, now: Instant) -> Option<&Crossing> {
+        let last = self.crossings.iter().rfind(|c| c.due <= now);
+        last.filter(|_| self.fresh(now))
+    }
+
+    pub fn seen_in(&self, now: Instant) -> Option<Cell> {
+        self.place(now)?.to
+    }
+
+    /// The phone may not look at any more cells: it sees nobody and nobody sees it.
+    pub fn limited(&self, now: Instant) -> bool {
+        self.place(now).is_some_and(|place| place.to.is_none())
+    }
+
+    /// Every cell the phone is in or about to be.
+    pub fn cells(&self) -> impl Iterator<Item = Cell> {
+        self.crossings.iter().filter_map(|c| c.to)
+    }
+
+    /// The first position after a pause or a long silence is no crossing.
+    pub fn cross(&mut self, to: Option<Cell>, now: Instant) {
+        if let Some(current) = self.crossings.iter().rposition(|c| c.due <= now) {
+            self.crossings.drain(..current);
+        }
+        let due = match self.crossings.back() {
+            Some(last) if last.to == to => return,
+            Some(_) => now + delay(),
+            None => now,
+        };
+        self.crossings.push_back(Crossing { to, due });
+    }
+
+    pub fn hide(&mut self) {
+        self.shown = false;
+        self.crossings.clear();
     }
 
     /// None if nobody could have got there in the meantime. The slack is spent by
@@ -135,8 +201,44 @@ impl Trail {
         let left = reach - self.cell.meters(cell);
         (left >= 0.0).then(|| Self {
             slack: left.min(SLACK),
+            crossings: self.crossings.clone(),
             ..Self::new(cell, now)
         })
+    }
+}
+
+/// How much of the map a phone may still explore. Belongs to the profile: neither a
+/// pause nor an old position fills it up.
+pub struct Budget {
+    left: f64,
+    at: Instant,
+    looked: HashMap<Cell, Instant>,
+}
+
+impl Budget {
+    pub fn new(now: Instant) -> Self {
+        Self {
+            left: CELLS,
+            at: now,
+            looked: HashMap::new(),
+        }
+    }
+
+    /// Pays for the cells visible from here, or for none if they are too many.
+    pub fn look(&mut self, cell: Cell, now: Instant) -> bool {
+        let hours = now.duration_since(self.at).as_secs_f64() / 3600.0;
+        self.left = (self.left + hours * CELLS_PER_HOUR).min(CELLS);
+        self.at = now;
+        self.looked
+            .retain(|_, last| now.duration_since(*last) < REMEMBERED);
+        let unseen = cell.around().filter(|c| !self.looked.contains_key(c));
+        let cost = unseen.count() as f64;
+        if cost > self.left {
+            return false;
+        }
+        self.left -= cost;
+        self.looked.extend(cell.around().map(|c| (c, now)));
+        true
     }
 }
 

@@ -27,6 +27,9 @@ public class Talk extends Activity {
     // Same order as the labels in chooseReason.
     private static final String[] REASONS = {"harassment", "spam", "minor", "other"};
 
+    // The block limit was reached. A report still went through.
+    private static final int FULL = 507;
+
     private String id;
     private ScrollView scroll;
     private LinearLayout header, content, compose;
@@ -232,8 +235,9 @@ public class Talk extends Activity {
         new AlertDialog.Builder(this).setTitle(R.string.report_confirm).setMessage(R.string.report_info)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.report, (d, w) -> Around.report(id, reason, code -> {
-                    if (code == 204) Toast.makeText(this, R.string.report_sent, Toast.LENGTH_LONG).show();
-                    leave(code);
+                    if (code == 204 || code == FULL) Toast.makeText(this, code == 204 ? R.string.report_sent
+                            : R.string.report_full, Toast.LENGTH_LONG).show();
+                    if (code != FULL) leave(code);
                 })).show();
     }
 
@@ -250,6 +254,6 @@ public class Talk extends Activity {
 
     private void explain(int code) {
         Toast.makeText(this, code == 404 ? R.string.gone : code == 409 ? R.string.note_waiting
-                : R.string.failed, Toast.LENGTH_LONG).show();
+                : code == FULL ? R.string.block_full : R.string.failed, Toast.LENGTH_LONG).show();
     }
 }

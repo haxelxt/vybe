@@ -32,7 +32,7 @@ import java.util.Map;
 
 /** Home: who is listening nearby, closest taste first. */
 public class Nearby extends Activity {
-    private enum Panel { LOADING, FAILED, ACCESS, PAUSED, PERMISSION, LOCATION, SEARCHING, ALONE, NONE }
+    private enum Panel { LOADING, FAILED, ACCESS, PAUSED, PERMISSION, LOCATION, SEARCHING, LIMITED, ALONE, NONE }
     // What a card shows. Equal content keeps its view, so cards glide to a new rank.
     private record Card(String kind, Object content) {}
     private record Entry(Around.Person person, boolean sent) {}
@@ -134,6 +134,7 @@ public class Nearby extends Activity {
         if (Around.state() == Around.State.LOADING) return Panel.LOADING;
         if (Around.state() == Around.State.FAILED) return Panel.FAILED;
         if (!Bridge.hasAccess()) return Panel.ACCESS;
+        if (Around.limited()) return Panel.LIMITED;
         if (!Around.visible()) return Panel.SEARCHING;
         return Around.people().isEmpty() ? Panel.ALONE : Panel.NONE;
     }
@@ -325,6 +326,7 @@ public class Nearby extends Activity {
                     () -> startActivity(new Intent(this, Setup.class)));
             case FAILED -> panel(R.string.offline, R.string.failed, 0, null);
             case SEARCHING -> panel(R.string.searching, R.string.searching_info, 0, null);
+            case LIMITED -> panel(R.string.limited, R.string.limited_info, 0, null);
             case ALONE -> panel(R.string.alone, R.string.alone_info, 0, null);
             default -> panel(R.string.syncing, 0, 0, null);
         };

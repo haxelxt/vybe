@@ -47,7 +47,7 @@ final class Around {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
     private static State state = State.LOADING;
-    private static boolean visible;
+    private static boolean visible, limited;
     private static List<Person> people = List.of();
     private static List<Chat> chats = List.of();
     private static List<Blocked> blocked = List.of();
@@ -68,6 +68,8 @@ final class Around {
 
     static State state() { return state; }
     static boolean visible() { return visible; }
+    /** Too many different places in a short time: nobody to see, nor to be seen by. */
+    static boolean limited() { return limited; }
     static List<Person> people() { return people; }
     static List<Chat> chats() { return chats; }
     static List<Blocked> blocked() { return blocked; }
@@ -218,6 +220,7 @@ final class Around {
             chats = nextChats;
             blocked = nextBlocked;
             visible = data.getBoolean("visible");
+            limited = data.getBoolean("limited");
             state = State.READY;
             Notices.prune(app, chats);
         } catch (JSONException | IllegalArgumentException invalid) {

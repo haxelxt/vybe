@@ -1,5 +1,7 @@
-use crate::grid::{Cell, Trail};
-use crate::nearby::{Bonds, Contact, artists};
+use crate::blocks::Blocks;
+use crate::contacts::Contacts;
+use crate::grid::{Budget, Cell, Trail};
+use crate::nearby::{Bonds, artists, tied};
 use axum::{
     Json, Router,
     extract::State,
@@ -29,11 +31,11 @@ const RECENT: usize = 30;
 pub struct Table {
     pub devices: HashMap<Device, Playback>,
     pub bonds: Bonds,
-    // Who is where, to look only at the cells around somebody.
+    pub blocks: Blocks,
+    pub contacts: Contacts,
+    // Who is or is about to be where, to look only at the cells around somebody.
     pub cells: HashMap<Cell, HashSet<Device>>,
     listens: u64,
-    // Orders the lists of people, and never leaves the server.
-    pub meetings: u64,
 }
 
 impl Table {
@@ -44,12 +46,13 @@ impl Table {
             .retain(|_, p| now.duration_since(p.seen) < RETENTION);
         if self.devices.len() < known {
             let known: HashSet<_> = self.devices.keys().copied().collect();
-            self.bonds
-                .retain(|(a, b), _| known.contains(a) && known.contains(b));
-            for p in self.devices.values_mut() {
-                p.met.retain(|other, _| known.contains(other));
-            }
+            // Behind a block only a note still waiting is left: it outlives the profiles too.
+            let blocks = &self.blocks;
+            self.bonds.retain(|(a, b), _| {
+                (known.contains(a) && known.contains(b)) || blocks.between(a, b)
+            });
         }
+        self.contacts.sweep(&tied(&self.bonds, &self.blocks), now);
         if self.devices.len() >= CAPACITY && !self.devices.contains_key(&id) {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
@@ -80,13 +83,13 @@ impl Table {
         let gone: Vec<_> = self
             .devices
             .iter()
-            .filter(|(_, p)| p.trail.is_some_and(|t| !t.fresh(now)))
+            .filter(|(_, p)| p.trail.as_ref().is_some_and(|t| !t.fresh(now)))
             .map(|(id, _)| *id)
             .collect();
         for id in gone {
             self.hide(&id);
             if let Some(p) = self.devices.get_mut(&id) {
-                p.trail = p.trail.filter(|t| !t.expired(now));
+                p.trail.take_if(|t| t.expired(now));
             }
         }
     }
@@ -159,8 +162,7 @@ pub struct Playback {
     pub listen: u64,
     pub recent: VecDeque<String>,
     pub trail: Option<Trail>,
-    // Who was in its list or wrote to it: only they can be blocked or reported.
-    pub met: HashMap<Device, Contact>,
+    pub budget: Budget,
 }
 
 impl Playback {
@@ -172,7 +174,7 @@ impl Playback {
             listen: 0,
             recent: VecDeque::new(),
             trail: None,
-            met: HashMap::new(),
+            budget: Budget::new(now),
         }
     }
 

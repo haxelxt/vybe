@@ -90,9 +90,23 @@ async function check(){
    await c.nearby(north(90));
    const {data}=await a.nearby(here);
    assert.deepEqual(data.people.map(p=>[p.title,p.match]),[[songs[0].title,'artist'],[songs[4].title,'recent']]);
+   assert.equal(data.limited,false);
+  });
+  await step('chi si allontana sparisce solo dopo 15-45 secondi',async()=>{
    // Le celle sono fisse: fino a circa 280 metri dipende da dove cadono i confini.
-   await b.nearby(north(300));
-   assert.deepEqual((await a.nearby()).data.people.map(p=>p.title),[songs[0].title]);
+   const start=Date.now();
+   for(;;await wait(1000)){
+    await b.nearby(north(300));
+    const titles=(await a.nearby()).data.people.map(p=>p.title),seconds=(Date.now()-start)/1000;
+    if(!titles.includes(songs[4].title)){
+     assert.deepEqual(titles,[songs[0].title]);
+     assert.ok(seconds>=15,`Sparito dopo ${seconds} s`);
+     break;
+    }
+    assert.ok(seconds<47,'Ancora visibile');
+   }
+   // I brani scadono dopo 100 secondi.
+   for(const [p,song] of [[a,{title:'Wait',artist:'M83'}],[b,songs[4]],[c,songs[0]]])assert.equal(await p.send(song),204);
   });
   await step('un salto impossibile non cambia la posizione',async()=>{
    await c.nearby({lat:41.9,lon:12.49});

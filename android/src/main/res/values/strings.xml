@@ -56,6 +56,8 @@
     <string name="offline">Server unreachable</string>
     <string name="searching">Finding your location</string>
     <string name="searching_info">This can take a while indoors. It is faster near a window.</string>
+    <string name="limited">Too many places too quickly</string>
+    <string name="limited_info">To protect listeners, VYBE limits how many areas you can see while you move. For now you see nobody and nobody sees you. It starts again by itself in a few minutes. Chats work as usual.</string>
     <string name="alone">Nobody is listening here</string>
     <string name="alone_info">When someone with VYBE plays music nearby they show up here, even if your tastes differ.</string>
     <string name="notices">Know when someone writes</string>
@@ -75,6 +77,7 @@
     <string name="block">Block</string>
     <string name="block_title">Block this person?</string>
     <string name="block_info">You will no longer see each other and the conversation will be deleted. You can unblock them from your profile.</string>
+    <string name="block_full">Not blocked: you reached the limit of blocked people. Unblock someone from your profile and try again.</string>
     <string name="more">More options</string>
     <string name="report">Report</string>
     <string name="report_title">Why are you reporting this person?</string>
@@ -85,6 +88,7 @@
     <string name="report_confirm">Report and block?</string>
     <string name="report_info">Whoever runs the server receives the reason, their nickname and the last message they sent you. They are not told. You will no longer see each other and the conversation will be deleted.</string>
     <string name="report_sent">Report sent. Person blocked.</string>
+    <string name="report_full">Report sent, but the person was not blocked: you reached the limit of blocked people. Unblock someone from your profile.</string>
     <string name="blocked">Blocked people</string>
     <string name="blocked_none">You have not blocked anyone.</string>
     <string name="blocked_song">Was playing %1$s, %2$s</string>

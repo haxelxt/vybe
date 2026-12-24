@@ -28,6 +28,10 @@
 - [x] ID casuali, diversi per ogni coppia di persone.
 - [x] Blocco e segnalazione solo di chi si è incontrato.
 - [x] Scadenza dei profili rinnovata da ogni richiesta dell'app.
+- [x] Limite alle celle consultate: 80 subito e 320 all'ora. Per 4 km² una installazione impiega oltre 45 minuti.
+- [x] Passaggi di cella visibili con un ritardo casuale di 15-45 secondi.
+- [x] ID che cambiano tra incontri a più di un'ora di distanza. Quelli vecchi servono solo a bloccare e segnalare, per 30 giorni.
+- [x] Blocchi indipendenti dai profili: restano finché chi li ha messi non li toglie, con un tetto che non elimina quelli esistenti.
 - [ ] Limite alle installazioni create in serie, che aggirano il controllo degli spostamenti.
 - [ ] HTTPS, registrazione controllata delle installazioni e limiti di frequenza.
 - [ ] Accesso protetto all'elenco degli ascolti.

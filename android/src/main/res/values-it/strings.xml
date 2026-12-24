@@ -56,6 +56,8 @@
     <string name="offline">Server non raggiungibile</string>
     <string name="searching">Cerco la tua posizione</string>
     <string name="searching_info">Al chiuso può volerci un po’. Vicino a una finestra è più veloce.</string>
+    <string name="limited">Troppe zone in poco tempo</string>
+    <string name="limited_info">Per proteggere chi ascolta, VYBE limita quante zone puoi vedere mentre ti sposti. Per ora non vedi nessuno e nessuno vede te. Riparte da solo tra qualche minuto. Le chat funzionano come sempre.</string>
     <string name="alone">Nessuno in ascolto qui</string>
     <string name="alone_info">Quando qualcuno con VYBE ascolta musica nelle vicinanze compare qui, anche se i gusti sono diversi.</string>
     <string name="notices">Scopri quando ti scrivono</string>
@@ -75,6 +77,7 @@
     <string name="block">Blocca</string>
     <string name="block_title">Bloccare questa persona?</string>
     <string name="block_info">Non vi vedrete più e la conversazione verrà cancellata. Puoi sbloccarla dal tuo profilo.</string>
+    <string name="block_full">Blocco non riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo e riprova.</string>
     <string name="more">Altre opzioni</string>
     <string name="report">Segnala</string>
     <string name="report_title">Perché segnali questa persona?</string>
@@ -85,6 +88,7 @@
     <string name="report_confirm">Segnalare e bloccare?</string>
     <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e l’ultimo messaggio che ti ha scritto. La persona non viene avvisata. Non vi vedrete più e la conversazione verrà cancellata.</string>
     <string name="report_sent">Segnalazione inviata. Persona bloccata.</string>
+    <string name="report_full">Segnalazione inviata, ma il blocco non è riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo.</string>
     <string name="blocked">Persone bloccate</string>
     <string name="blocked_none">Non hai bloccato nessuno.</string>
     <string name="blocked_song">Ascoltava %1$s, %2$s</string>
