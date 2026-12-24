@@ -94,3 +94,22 @@ article button>span{min-width:0}
  footer{padding-top:10px}
  #received{margin-bottom:5px}
 }
+#received{min-height:44px;margin:0;width:100%;justify-content:flex-start}
+footer{padding-top:2px}
+#reason{min-height:2em}
+#mail h2,#confirmNote h2{margin-top:8px}
+#mail p,#confirmNote p{line-height:1.35;margin:10px 0}
+#disclosure,#feedback,.names{color:var(--accent)}
+#tabs{display:flex;gap:4px;clear:both}
+#tabs button{flex:1;padding:6px 3px;border-radius:12px;font-size:14px}
+#tabs [aria-pressed=true]{color:var(--bg);background:var(--accent)}
+.card{background:var(--lift);border-radius:16px;margin:12px 0;padding:14px}
+.snippet{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+.snippet .cover{width:46px}
+.snippet span{min-width:0}
+.snippet strong{font-size:16px}
+.card .primary{margin-bottom:0}
+.card .withdraw{color:var(--heart)}
+.card small{font-size:14px}
+#detail p{margin:12px 0}
+#confirmNote .snippet{clear:both}

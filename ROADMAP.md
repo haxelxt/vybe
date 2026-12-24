@@ -21,6 +21,14 @@ VYBE raccoglie la colonna sonora di una stanza temporanea. Ogni fase ha test, un
 - [x] Test sulle risposte API per escludere nomi e identificatori stabili degli altri partecipanti.
 - [x] Conteggio aggregato dei partecipanti che inviano almeno una nota.
 
+### Note con indizio musicale
+
+- [x] Conferma dei due brani e copie immutabili dei metadati.
+- [x] Note ricevute, inviate e ricambiate in italiano e inglese. Ritiro e ricambio disponibili anche dopo il cambio del brano.
+- [x] Validità di 15 minuti, massimo cinque note in attesa per mittente e una per ascolto.
+- [x] Risoluzione di tutte le note della coppia e conteggio unico della rivelazione.
+- [x] Confronto delle risposte HTTP per due ascolti successivi della stessa persona e di persone diverse.
+
 ## 3 · Le mie scoperte
 
 - [ ] Salvare nel browser una copia del brano alla prima nota, con stanza e data, senza informazioni personali.

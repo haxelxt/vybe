@@ -1,6 +1,6 @@
 # VYBE · La colonna sonora del posto in cui sei
 
-[Roadmap](ROADMAP.md) · [Privacy nelle stanze](docs/privacy.md) · [Anteprima italiana](docs/stanza-it.png) · [English preview](docs/stanza-en.png) · [Dopo la reciprocità](docs/reciprocita-it.png)
+[Roadmap](ROADMAP.md) · [Privacy nelle stanze](docs/privacy.md) · [Anteprima italiana](docs/stanza-it.png) · [English preview](docs/stanza-en.png) · [Conferma di invio](docs/invio-it.png) · [Note ricevute](docs/note-it.png) · [Dopo la reciprocità](docs/reciprocita-it.png)
 
 ## Avvio locale
 
@@ -18,11 +18,12 @@ Il [laboratorio](http://127.0.0.1:4317/lab) crea una stanza di prova isolata con
 ## Prima la canzone, poi la persona
 
 1. Condividi un brano in ciascuna delle due finestre. Ogni riga mostra copertina, titolo, artista e un avatar anonimo scelto per quell’ascolto.
-2. Invia una nota dalla riga o dal dettaglio. Il pulsante rosa pieno indica una nota inviata. Nell’altra finestra aumenta il conteggio sul brano personale. Il nome resta nascosto.
-3. Dall’altra finestra invia una nota al primo partecipante. Solo voi due vedrete i rispettivi pseudonimi accanto agli ascolti. Una terza finestra con un profilo diverso continuerà a vedere gli avatar anonimi.
-4. Tocca nuovamente la nota per ritirarla. Prima della reciprocità il ritiro annulla quel gesto. Dopo lo scambio, i nomi restano visibili tra le due sessioni fino alla chiusura, anche cambiando brano o ritirando le note. Uscire esplicitamente termina la sessione.
+2. Tocca la nota accanto a un brano o apri il dettaglio. Prima di confermare controlla l’indizio. Chi riceve la nota vedrà titolo, artista e copertina del tuo brano. Senza una condivisione attiva l’invio è disabilitato. Se nel frattempo cambia uno dei due ascolti, ripeti la conferma sui brani aggiornati.
+3. Dalla barra inferiore apri **Note ricevute**. Le due copertine e i dati dei brani restano quelli dell’invio anche dopo una pausa o un cambio. **Ricambia** rivela subito entrambi gli pseudonimi, anche senza un ascolto attivo. Anche due invii indipendenti in direzioni opposte producono la rivelazione.
+4. In **Note inviate** puoi ritirare una nota ancora in attesa, anche se il destinatario ha cambiato brano. Il pulsante rosa sulla riga apre lo stesso elenco.
+5. In **Note ricambiate** ritrovi i nomi rivelati fino alla chiusura. Gli altri partecipanti continuano a vedere gli avatar anonimi.
 
-Ogni ascolto riceve al massimo una nota da ogni mittente. Al cambio di brano il contatore riparte da zero e il vecchio pulsante non può agire sul nuovo ascolto. Una nota vale per la reciprocità solo mentre è attivo l’ascolto a cui è stata inviata. Se il destinatario cambia brano, interrompe la condivisione o lascia scadere l’ascolto, una nota non ricambiata decade. Condividere di nuovo lo stesso brano non la riattiva. La raccolta personale arriverà nella fase 3.
+Ogni nota dura 15 minuti dall’invio, al massimo fino alla chiusura della stanza. Ritiro, scadenza o uscita di uno dei due annullano una nota in attesa. Ogni mittente può avere fino a cinque note in attesa nella stanza, una per singolo ascolto. Puoi quindi inviarne una anche al brano successivo della stessa persona. Alla rivelazione si risolvono tutte le note della coppia e si liberano i relativi posti. Tra persone già rivelate i nuovi invii compaiono direttamente nelle note ricambiate.
 
 ## Sessione e dati
 
@@ -30,7 +31,7 @@ Il server emette un token casuale di 256 bit. Il browser lo conserva in localSto
 
 Riapri il link o reinserisci il codice nello stesso profilo e sulla stessa origine per riprendere la sessione dopo la chiusura della scheda. Le schede dello stesso profilo condividono la sessione della stanza. **Esci** cancella solo la credenziale di quella stanza. La chiusura di tutte le finestre private può cancellare i dati della navigazione privata. Un brano manuale resta visibile per 15 minuti dall’ultimo salvataggio, al massimo fino alla chiusura della stanza. Salvare di nuovo rinnova la durata. Le letture automatiche e le riaperture non la prolungano. Le stanze scadute restano in memoria fino al riavvio.
 
-Durante la serata solo la sessione che ha creato la stanza può aprire **Totali della stanza**. Il totale dei partecipanti include il creatore e chi è uscito. Un nuovo ingresso dopo **Esci** conta di nuovo e non restituisce il ruolo di creatore. Le riaperture con la stessa sessione non duplicano i partecipanti. Gli altri tre contatori registrano una volta per sessione la prima condivisione, la prima nota inviata e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Le letture periodiche non contano come ritorni. Nessuna esportazione di dati personali.
+Durante la serata solo la sessione che ha creato la stanza può aprire **Totali della stanza**. Il totale dei partecipanti include il creatore e chi è uscito. Un nuovo ingresso dopo **Esci** conta di nuovo e non restituisce il ruolo di creatore. Le riaperture con la stessa sessione non duplicano i partecipanti. Tre contatori registrano una volta per sessione la prima condivisione, la prima nota inviata e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Ricambiare conta come invio. Le letture periodiche non contano come ritorni. Il quinto totale conta ogni coppia rivelata una sola volta. Nessuna esportazione di dati personali.
 
 ## Android via USB
 

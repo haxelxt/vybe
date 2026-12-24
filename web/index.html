@@ -55,13 +55,14 @@
 <div><dt data-t="participants"></dt><dd id="participants"></dd></div>
 <div><dt data-t="sharers"></dt><dd id="sharers"></dd></div>
 <div><dt data-t="senders"></dt><dd id="senders"></dd></div>
+<div><dt data-t="pairs"></dt><dd id="pairs"></dd></div>
 <div><dt data-t="returns"></dt><dd id="returns"></dd></div>
 </dl>
 </details>
 <h2 data-t="live"></h2>
-<p class="hint" data-t="mutual"></p>
+<p id="reason" class="hint" data-t="mutual"></p>
 <div id="list"></div>
-<footer><p id="received" role="status"></p><button id="current"></button></footer>
+<footer><button id="received" aria-haspopup="dialog"></button><button id="current"></button></footer>
 </section>
 </main>
 <dialog id="editor">
@@ -79,4 +80,19 @@
 <p id="pin"></p><p role="alert"></p>
 </dialog>
 <dialog id="detail"><button class="close" data-t="close"></button><div></div></dialog>
+<dialog id="confirmNote" aria-labelledby="confirmTitle">
+<button class="close" data-t="close"></button><h2 id="confirmTitle" data-t="send"></h2>
+<div id="preview"></div><p id="disclosure"></p><p data-t="lifetime"></p>
+<p id="consequence"></p><button class="primary" id="sendNote" data-t="send"></button>
+</dialog>
+<dialog id="mail" aria-labelledby="mailTitle">
+<button class="close" data-t="close"></button><h2 id="mailTitle" data-t="notes"></h2>
+<div id="tabs">
+<button data-box="received" data-t="received"></button>
+<button data-box="sent" data-t="sent"></button>
+<button data-box="resolved" data-t="resolved"></button>
+</div>
+<p id="feedback" role="status"></p>
+<div id="cards"></div>
+</dialog>
 </body></html>

@@ -87,7 +87,7 @@ async function protocol(url){
  const song={title:'Intro',artist:'The xx',cover:2};
  const a=await request('rooms','POST',null,room);
  const b=await request('rooms/'+a.code+'/join','POST',null,{nickname:'Bob'});
- assert.deepEqual((await request('room','GET',a.token)).totals,{participants:2,sharers:0,returns:0,senders:0});
+ assert.deepEqual((await request('room','GET',a.token)).totals,{participants:2,sharers:0,returns:0,senders:0,pairs:0});
  assert.ok(!('totals' in await request('room?creator=true','GET',b.token)));
  const other=await request('rooms','POST',null,room);
  const lab=await request('lab','POST',null,room);
@@ -103,10 +103,21 @@ async function protocol(url){
  await request('bridge/playback','PUT',a.token,song,401);
  await request('bridge/playback','PUT',phone.token,song);
  const get=user=>request('room','GET',user.token);
- const note=(user,ref,method='PUT',status=200)=>request('listens/'+ref+'/note',method,user.token,undefined,status);
+ const note=(user,ref,listen,status=200)=>request('listens/'+ref+'/notes','POST',user.token,{listen},status);
+ const reply=(user,ref,status=200)=>request('notes/'+ref+'/return','POST',user.token,undefined,status);
+ const withdraw=(user,ref,status=200)=>request('notes/'+ref,'DELETE',user.token,undefined,status);
  const anonymous=view=>{
   assert.doesNotMatch(JSON.stringify(view),/Ada|Bob|Clara|nickname/);
-  assert.deepEqual(Object.keys(view.me).sort(),['automatic','pairing','received','song']);
+  assert.deepEqual(Object.keys(view.me).sort(),['automatic','listen','pairing','song']);
+  assert.deepEqual(Object.keys(view.notes).sort(),['names','received','resolved','sent']);
+  assert.deepEqual(view.notes.names,[]);
+  assert.deepEqual(view.notes.resolved,[]);
+  for(const n of [...view.notes.sent,...view.notes.received]){
+   assert.deepEqual(Object.keys(n).sort(),['expires_at','for_song','from_song','ref']);
+   assert.match(n.ref,/^[A-F0-9]{32}$/);
+   for(const track of [n.for_song,n.from_song])assert.deepEqual(Object.keys(track).sort(),['artist','cover','title']);
+  }
+  assert.ok(!JSON.stringify(view).includes(a.token) && !JSON.stringify(view).includes(b.token));
   for(const item of view.songs){
    assert.deepEqual(Object.keys(item).sort(),['artist','cover','noted','ref','title']);
    assert.match(item.ref,/^[A-F0-9]{32}$/);
@@ -118,34 +129,47 @@ async function protocol(url){
  assert.deepEqual(initial.songs,[{...song,ref,noted:false}]);
  await request('bridge/playback','PUT',phone.token,song);
  assert.equal((await get(b)).songs[0].ref,ref);
- await note(a,ref,'PUT',409);
- await note(other,ref,'PUT',409);
- await note(phone,ref,'PUT',401);
+ assert.equal(await note(a,ref,ref,409),'LISTEN_CHANGED');
+ assert.equal(await note(b,ref,ref,409),'SHARE_REQUIRED');
+ await note(phone,ref,ref,401);
  const c=await request('rooms/'+a.code+'/join','POST',null,{nickname:'Clara'});
  const shared=await request('me/song','PUT',b.token,{...song,title:'Second'});
- anonymous(shared);
- const second=(await get(a)).songs[0].ref;
- anonymous(await note(b,ref));
- anonymous(await note(b,ref));
+ const second=shared.me.listen;
+ assert.equal(await note(b,ref,ref,409),'YOUR_SONG_CHANGED');
+ const sent=await note(b,ref,second);
+ anonymous(sent);
+ assert.equal(await note(b,ref,second,409),'NOTE_PENDING');
  const owner=await get(a);
  anonymous(owner);
- assert.equal(owner.me.received,1);
+ const incoming=owner.notes.received[0], outgoing=sent.notes.sent[0];
+ assert.notEqual(incoming.ref,outgoing.ref);
+ assert.ok(![ref,second].includes(incoming.ref));
  assert.equal(owner.totals.senders,1);
- anonymous(await note(b,ref,'DELETE'));
- anonymous(await note(a,second));
- const mutual=await note(b,ref);
+ await reply(c,incoming.ref,409);
+ await withdraw(c,outgoing.ref,409);
+ await reply(a,outgoing.ref,409);
+ await withdraw(b,incoming.ref,409);
+ await request('bridge/playback','PUT',phone.token,{...song,title:'New'});
+ const newer=(await request('me/song','PUT',b.token,{title:'Third',artist:'Test',cover:4})).me.listen;
+ assert.deepEqual((await get(a)).notes.received,[incoming]);
+ assert.deepEqual(incoming.for_song,song);
+ assert.deepEqual(incoming.from_song,{...song,title:'Second'});
+ anonymous(await withdraw(b,outgoing.ref));
+ await reply(a,incoming.ref,409);
+ const nextRef=(await get(a)).me.listen;
+ anonymous(await note(a,newer,nextRef));
+ const mutual=await note(b,nextRef,newer);
  assert.equal(mutual.songs[0].nickname,'Ada');
  assert.equal((await get(a)).songs[0].nickname,'Bob');
+ assert.equal((await get(a)).totals.pairs,1);
  anonymous(await get(c));
- assert.equal((await note(b,ref,'DELETE')).songs[0].nickname,'Ada');
- assert.equal((await note(a,second,'DELETE')).songs[0].nickname,'Bob');
- assert.deepEqual((await request('room','GET',other.token)).songs,[]);
+ assert.deepEqual((await get(other)).songs,[]);
  await request('me/song','PUT',a.token,{...song,title:'Manual'});
  const changed=(await get(b)).songs[0];
  assert.notEqual(changed.ref,ref);
  assert.equal(changed.noted,false);
  assert.equal(changed.nickname,'Ada');
- assert.equal(await note(b,ref,'PUT',409),'LISTEN_CHANGED');
+ assert.equal(await note(b,ref,newer,409),'LISTEN_CHANGED');
  assert.equal((await get(a)).totals.senders,2);
  anonymous(await get(c));
  await request('bridge/playback','PUT',phone.token,song,401);
@@ -157,7 +181,46 @@ async function protocol(url){
  assert.ok(!('totals' in await request('room','GET',next.token)));
  assert.deepEqual((await get(b)).songs,[]);
  await request('me/song','PUT',next.token,song);
- anonymous(await get(b));
+ const rejoined=await get(b);
+ assert.ok(!('nickname' in rejoined.songs[0]));
+ assert.deepEqual(rejoined.notes.names,['Ada']);
+ anonymous(await get(next));
+
+ // Stesse condizioni osservabili, cambia soltanto chi condivide il secondo brano.
+ async function twoListens(samePerson){
+  const first=await request('rooms','POST',null,room);
+  const join=nickname=>request('rooms/'+first.code+'/join','POST',null,{nickname});
+  const sender=await join('Bob'), third=await join('Clara');
+  const share=(user,title)=>request('me/song','PUT',user.token,{...song,title});
+  const mine=(await share(sender,'Mine')).me.listen;
+  const send=async user=>{
+   const target=(await get(user)).me.listen;
+   const result=await note(sender,target,mine);
+   anonymous(result);
+   assert.ok(result.notes.sent.every(n=>n.ref!==mine && n.ref!==target));
+   // Normalizziamo soltanto i valori casuali e gli orari, mantenendo le relazioni.
+   return result;
+  };
+  await share(first,'One');
+  const one=await send(first);
+  if(!samePerson)await request('me/song','DELETE',first.token);
+  const second=samePerson?first:third;
+  await share(second,'Two');
+  const two=await send(second);
+  assert.equal(two.notes.sent.length,2);
+  assert.notEqual(two.notes.sent[0].ref,two.notes.sent[1].ref);
+  assert.equal(two.notes.sent[0].ref,one.notes.sent[0].ref);
+  const ids=new Map();
+  return JSON.parse(JSON.stringify([one,two],(key,v)=>{
+   if(['expires_at','expires'].includes(key))return 0;
+   if(['ref','code','listen'].includes(key)){
+    if(!ids.has(v))ids.set(v,ids.size);
+    return ids.get(v);
+   }
+   return v;
+  }));
+ }
+ assert.deepEqual(await twoListens(true),await twoListens(false));
 }
 
 async function scenario(width,height){
@@ -219,7 +282,7 @@ async function scenario(width,height){
    await a.focus();
    await a.until("!!$('article button')");
    await fits(a);
-   assert.deepEqual(await a('view.totals'),{participants:2,sharers:1,returns:0,senders:0});
+   assert.deepEqual(await a('view.totals'),{participants:2,sharers:1,returns:0,senders:0,pairs:0});
    await a("$('#totals').open=false;scrollTo(0,0)");
    await a.tap('article button');
    await a.until("$('#detail').open");
@@ -235,21 +298,43 @@ async function scenario(width,height){
     fs.writeFileSync(dir+'/room-'+lang+'.png',Buffer.from(shot.data,'base64'));
    }
    assert.ok(await a("!!$('article .listener .avatar') && !$('article').innerText.includes('Leo')"));
-   await a.tap('article .note');
-   await a.until("view.songs[0].noted");
+   assert.ok(await a("$('article .note').disabled && $('#reason').textContent===t('SHARE_REQUIRED')"));
    await a("$('#current').click();$('#title').value='Intro';$('#artist').value='The xx';$('#song').requestSubmit()");
    await a.until('!!view.me.song');
+   await a.tap('article .note');
+   await a.until("$('#confirmNote').open");
+   assert.ok(await a("$('#disclosure').textContent.includes('Intro')"));
+   await fits(a);
+   if(width===320){
+    const shot=await send('Page.captureScreenshot',{format:'png'},a.session);
+    fs.writeFileSync(dir+'/confirm-'+lang+'.png',Buffer.from(shot.data,'base64'));
+   }
+   await a.tap('#sendNote');
+   await a.until("$('#mail').open && !!$('.withdraw')");
+   await fits(a);
+   await a("$('#mail').close()");
    await b.focus();
-   await b.until("view.me.received===1 && !!$('article')");
+   await b.until("view.notes.received.length===1 && !!$('article')");
    assert.ok(await b("!$('article').innerText.includes('Ada')"));
-   await b.tap('article button');
-   await b.until("$('#detail').open");
-   await b.tap('#detail .note');
-   await b.until("$('#detail .listener').textContent.trim()==='Ada'");
+   await b.tap('#received');
+   await b.until("$('#mail').open && !!$('#cards .primary')");
+   assert.ok(await b("$('#cards').textContent.includes(t('warning'))"));
    await fits(b);
-   await b("$('#detail').close()");
+   if(width===320){
+    const shot=await send('Page.captureScreenshot',{format:'png'},b.session);
+    fs.writeFileSync(dir+'/notes-'+lang+'.png',Buffer.from(shot.data,'base64'));
+   }
+   await b("$('#mail').close();$('#current').click();$('#stop').click()");
+   await b.until('!view.me.song');
+   await b.tap('#received');
+   await b.until("$('#mail').open && !!$('#cards .primary')");
+   await b.tap('#cards .primary');
+   await b.until("$('#cards .names')?.textContent==='Ada'");
+   await fits(b);
+   await b("$('#mail').close();$('#current').click();$('#title').value='Midnight City';$('#artist').value='M83';$('#song').requestSubmit()");
+   await b.until('!!view.me.song');
    await a.focus();
-   await a.until("$('article .listener').textContent.trim()==='Leo'");
+   await a.until("$('article .listener')?.textContent.trim()==='Leo'");
    await fits(a);
    if(width===320){
     await a("scrollTo(0,0)");
@@ -258,8 +343,7 @@ async function scenario(width,height){
     const shot=await send('Page.captureScreenshot',{format:'png'},a.session);
     fs.writeFileSync(dir+'/mutual-'+lang+'.png',Buffer.from(shot.data,'base64'));
    }
-   await a.tap('article .note');
-   await a.until("!view.songs[0].noted");
+   assert.ok(await a("view.notes.sent.length===0 && view.notes.resolved.length===1"));
    assert.equal(await a("$('article .listener').textContent.trim()"),'Leo');
    await b.focus();
    await b("$('#leave').click()");
@@ -268,7 +352,7 @@ async function scenario(width,height){
    await send('Target.disposeBrowserContext',{browserContextId});
    await a.focus();
    await a.until('view.songs.length===0');
-   assert.deepEqual(await a('view.totals'),{participants:2,sharers:2,returns:0,senders:2});
+   assert.deepEqual(await a('view.totals'),{participants:2,sharers:2,returns:0,senders:2,pairs:1});
    await a("$('#leave').click()");
    await a.until('!session');
    assert.equal(await a("restore('"+code+"')"),null);

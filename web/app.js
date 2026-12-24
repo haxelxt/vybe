@@ -26,6 +26,11 @@ function reset(key){
  document.querySelectorAll('dialog').forEach(d=>d.close());
  $('#link').hidden=true;
  $('#list').replaceChildren();
+ $('#cards').replaceChildren();
+ $('#preview').replaceChildren();
+ $('#feedback').textContent='';
+ $('#disclosure').textContent='';
+ $('#sendNote').onclick=null;
  $('#detail div').replaceChildren();
  $('#totals').open=false;
  document.querySelectorAll('#totals dd').forEach(el=>el.textContent='');
@@ -36,6 +41,8 @@ function reset(key){
 function report(error){
  const key=Object.hasOwn(messages,error.message)?error.message:'network';
  if(session && ['ROOM_EXPIRED','INVALID_SESSION'].includes(key))return reset(key);
+ if($('#confirmNote').open)$('#confirmNote').close();
+ if($('#mail').open){$('#feedback').textContent=t(key);return}
  if($('#detail').open)$('#detail').close();
  if($('#editor').open)$('#editor [role=alert]').textContent=t(key);
  else statusText(key);
@@ -79,27 +86,100 @@ function listener(song){
  }
  return label;
 }
+function element(tag,text,className){
+ const el=document.createElement(tag);
+ if(text)el.textContent=text;
+ if(className)el.className=className;
+ return el;
+}
+function snippet(label,song){
+ const row=element('div',null,'snippet');
+ row.innerHTML=cover(song.cover);
+ row.append(track(song));
+ const section=element('div');
+ section.append(element('p',t(label)),row);
+ return section;
+}
+let box='received';
+function openMail(selected,message){
+ box=selected;
+ $('#feedback').textContent=message?t(message):'';
+ drawMail();
+ if(!$('#mail').open)$('#mail').showModal();
+ $('#mail').scrollTop=0;
+}
+function drawMail(){
+ document.querySelectorAll('[data-box]').forEach(el=>el.setAttribute('aria-pressed',el.dataset.box===box));
+ const root=$('#cards');
+ root.replaceChildren();
+ const notes=view.notes;
+ if(box==='resolved' && notes.names.length){
+  root.append(element('p',notes.names.join(' · '),'names'));
+ }
+ if(!notes[box].length && !root.childElementCount)root.append(element('p',t('noNotes')));
+ for(const n of [...notes[box]].reverse()){
+  const card=element('section',null,'card');
+  const outgoing=box==='sent'||n.outgoing;
+  if(n.nickname)card.append(element('strong',n.nickname,'names'));
+  card.append(snippet('forSong',n.for_song),snippet(outgoing?'yourHint':'fromSong',n.from_song));
+  if(box!=='resolved'){
+   const time=new Intl.DateTimeFormat(lang,{timeStyle:'short'}).format(n.expires_at);
+   card.append(element('small',t('expiry')+' '+time));
+   const button=element('button',t(outgoing?'withdraw':'returnNote'),outgoing?'withdraw':'primary');
+   if(!outgoing){
+    const warning=element('p',t('warning'));
+    warning.id='warning-'+n.ref;
+    button.setAttribute('aria-describedby',warning.id);
+    card.append(warning);
+   }
+   button.onclick=()=>action(async()=>{
+    const result=await api('notes/'+n.ref+(outgoing?'':'/return'),outgoing?'DELETE':'POST');
+    render(result);
+    openMail(outgoing?'sent':'resolved',outgoing?'withdrawn':'revealed');
+   });
+   card.append(button);
+  }
+  root.append(card);
+ }
+}
+function confirmNote(song){
+ const mine=view.me;
+ $('#detail').close();
+ $('#preview').replaceChildren(snippet('forSong',song),snippet('yourHint',mine.song));
+ $('#disclosure').textContent=t('hint').replace('{song}',()=>mine.song.title);
+ $('#consequence').textContent=t(song.nickname?'known':'mutual');
+ $('#sendNote').onclick=()=>action(async()=>{
+  const result=await api('listens/'+song.ref+'/notes','POST',{listen:mine.listen});
+  $('#confirmNote').close();
+  const revealed=result.songs.find(item=>item.ref===song.ref)?.nickname;
+  render(result);
+  openMail(revealed?'resolved':'sent',revealed&&!song.nickname?'revealed':'sentOK');
+ });
+ $('#confirmNote').showModal();
+ $('#confirmNote').scrollTop=0;
+}
 function noteButton(song,expanded=false){
  const button=document.createElement('button');
- const label=t(song.noted?'withdraw':'send');
+ const label=t(song.noted?'sent':view.me.song?'send':'SHARE_REQUIRED');
+ button.disabled=!song.noted&&!view.me.song;
+ if(button.disabled)button.setAttribute('aria-describedby','reason');
  button.className='note';
  button.setAttribute('aria-label',label+' · '+song.title+' · '+song.artist);
  button.setAttribute('aria-pressed',song.noted);
  button.title=label;
  button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 17V4l11-2v5l-8 1.5V17c0 3-2.7 5-6 5-2.5 0-4-1.3-4-3.2S5 15 8 15c.8 0 1.5.1 2 .3Z"/></svg>';
- if(expanded)button.append(label);
- button.onclick=()=>action(async()=>{
-  const result=await api('listens/'+song.ref+'/note',song.noted?'DELETE':'PUT');
-  render(result);
-  const scope=$('#detail').open?$('#detail'):$('article[data-ref="'+song.ref+'"]');
-  scope?.querySelector('.note')?.focus({preventScroll:true});
- });
+ if(expanded)button.append(t(song.noted?'sent':'send'));
+ button.onclick=()=>{
+  if(song.noted){$('#detail').close();openMail('sent')}
+  else confirmNote(song);
+ };
  return button;
 }
 function showDetail(song){
  const detail=$('#detail div');
  detail.innerHTML=cover(song.cover);
  detail.append(track(song),listener(song),noteButton(song,true));
+ if(!view.me.song&&!song.noted)detail.append(element('p',t('SHARE_REQUIRED')));
  $('#detail').dataset.ref=song.ref;
 }
 function render(data){
@@ -113,14 +193,16 @@ function render(data){
  $('#invite').hidden=lab;
  $('#totals').hidden=!data.totals;
  if(data.totals){
-  for(const key of ['participants','sharers','senders','returns']){
+  for(const key of ['participants','sharers','senders','returns','pairs']){
    $('#'+key).textContent=data.totals[key].toLocaleString(lang);
   }
  }
- const state=JSON.stringify([data.songs,data.me]);
+ const state=JSON.stringify([data.songs,data.me,data.notes]);
  if(state===lastList)return;
  lastList=state;
- $('#received').textContent=t('received')+' · '+data.me.received.toLocaleString(lang);
+ $('#received').textContent=t('received')+' · '+data.notes.received.length.toLocaleString(lang);
+ $('#reason').textContent=t(data.me.song?'mutual':'SHARE_REQUIRED');
+ if($('#mail').open)drawMail();
  if($('#detail').open){
   const selected=data.songs.find(song=>song.ref===$('#detail').dataset.ref);
   if(selected)showDetail(selected);
@@ -165,6 +247,8 @@ function enter(path,input,code){
 }
 async function init(){
  await translate();
+ $('#received').onclick=()=>openMail('received');
+ document.querySelectorAll('[data-box]').forEach(el=>el.onclick=()=>openMail(el.dataset.box));
  $('main').hidden=false;
  $('#code').value=invite||'';
  $('#demo').hidden=!lab;
