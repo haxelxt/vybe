@@ -255,7 +255,7 @@ Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi prov
 
 La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
 
-Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-36`, `build-tools;35.0.0`, `emulator` e `system-images;android-36;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
+Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-36`, `build-tools;36.0.0`, `emulator` e `system-images;android-36;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 
 Gli emulatori usano Android 16. Per provare Android 15, con la sua immagine installata:
 
@@ -265,7 +265,7 @@ $env:VYBE_API=35; node tests/emulatore.mjs --prova; Remove-Item Env:VYBE_API
 
 ## Telefono Android
 
-Servono JDK 17, SDK Android 36 con `adb` e un telefono con Android 8 o successivo. Imposta `JAVA_HOME` e `ANDROID_HOME` sulle rispettive cartelle, oppure apri `android` con Android Studio.
+Servono JDK 17, SDK Android 36 con `adb` e `build-tools;36.0.0`, e un telefono con Android 8 o successivo. Imposta `JAVA_HOME` e `ANDROID_HOME` sulle rispettive cartelle, oppure apri `android` con Android Studio.
 
 1. Attiva il debug USB sul telefono e collegalo. Dalla cartella `android` compila e installa l'app:
 
@@ -345,5 +345,7 @@ cd android
 ```
 
 `CHROME_PATH` indica un altro eseguibile di Chrome. [GitHub Actions](.github/workflows/verifiche.yml) ripete le verifiche e compila l'APK a ogni push e pull request.
+
+Con `--warning-mode all` Gradle segnala `Configuration.setVisible`: la chiamata è nel plugin Kotlin incluso in quello Android, non nei file di VYBE.
 
 La prova nell'emulatore si esegue solo in locale. Restano da verificare su un telefono reale le app musicali vere, la concessione del permesso dalle impostazioni, le notifiche a schermo spento, le limitazioni in background dei produttori e il consumo di batteria.

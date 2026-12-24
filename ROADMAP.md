@@ -33,6 +33,7 @@
 - [x] ID che cambiano tra incontri a più di un'ora di distanza. Quelli vecchi servono solo a bloccare e segnalare, per 30 giorni.
 - [x] Blocchi indipendenti dai profili: restano finché chi li ha messi non li toglie, con un tetto che non elimina quelli esistenti.
 - [x] Android 16 (API 36), richiesto da Google Play. Provato negli emulatori con Android 16, 15 e 8, anche su schermi grandi e con la tastiera aperta.
+- [x] Strumenti di build aggiornati: Gradle 9.9.4 e plugin Android 9.5.3, con JDK 17.
 - [ ] Limite alle installazioni create in serie, che aggirano il controllo degli spostamenti.
 - [ ] HTTPS, registrazione controllata delle installazioni e limiti di frequenza.
 - [ ] Accesso protetto all'elenco degli ascolti.

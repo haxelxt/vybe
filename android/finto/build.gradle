@@ -2,18 +2,18 @@
 plugins { id 'com.android.application' }
 
 android {
-    namespace 'lab.vybe.finto'
-    compileSdk 36
+    namespace = 'lab.vybe.finto'
+    compileSdk = 36
     defaultConfig {
         // VYBE riconosce solo le app supportate: questo è l'identificativo di Deezer.
-        applicationId 'deezer.android.app'
-        minSdk 26
-        targetSdk 36
-        versionCode 1
-        versionName 'finto'
+        applicationId = 'deezer.android.app'
+        minSdk = 26
+        targetSdk = 36
+        versionCode = 1
+        versionName = 'finto'
     }
     compileOptions {
-        sourceCompatibility JavaVersion.VERSION_17
-        targetCompatibility JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 }
