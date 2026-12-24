@@ -113,3 +113,20 @@ footer{padding-top:2px}
 .card small{font-size:14px}
 #detail p{margin:12px 0}
 #confirmNote .snippet{clear:both}
+.footTools{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:15px}
+.footTools #received{width:auto}
+.library{color:var(--accent)}
+#entry .library{width:100%;margin-top:16px;border-top:var(--line);padding-top:16px}
+#discoveries h2,#confirmClear h2{margin:8px 0 12px;letter-spacing:-.03em}
+#collectionInfo{clear:both;font-size:14px;line-height:1.35}
+#collectionStatus:not(:empty){margin-top:12px;color:var(--accent)}
+#savedTracks{margin:16px 0}
+.discovery{padding:14px 0;border-bottom:var(--line)}
+.discovery .snippet{margin:0}
+.discovery .cover{width:56px}
+.discovery .meta{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px}
+.meta small{font-size:13px;margin:0}
+.meta time{display:block;color:var(--soft);margin-top:2px}
+.meta button{width:auto;font-size:14px;color:var(--heart);flex:none}
+#clearCollection,#removeAll{color:var(--heart);background:var(--lift);border-radius:24px}
+#cancelClear{margin:12px 0}

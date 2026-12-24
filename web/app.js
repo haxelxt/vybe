@@ -136,6 +136,7 @@ function drawMail(){
     const result=await api('notes/'+n.ref+(outgoing?'':'/return'),outgoing?'DELETE':'POST');
     render(result);
     openMail(outgoing?'sent':'resolved',outgoing?'withdrawn':'revealed');
+    if(!outgoing)saveDiscovery(n.from_song,result.name);
    });
    card.append(button);
   }
@@ -154,6 +155,7 @@ function confirmNote(song){
   const revealed=result.songs.find(item=>item.ref===song.ref)?.nickname;
   render(result);
   openMail(revealed?'resolved':'sent',revealed&&!song.nickname?'revealed':'sentOK');
+  saveDiscovery(song,result.name);
  });
  $('#confirmNote').showModal();
  $('#confirmNote').scrollTop=0;
@@ -247,6 +249,7 @@ function enter(path,input,code){
 }
 async function init(){
  await translate();
+ initDiscoveries();
  $('#received').onclick=()=>openMail('received');
  document.querySelectorAll('[data-box]').forEach(el=>el.onclick=()=>openMail(el.dataset.box));
  $('main').hidden=false;

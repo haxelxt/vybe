@@ -42,6 +42,15 @@ fn router() -> Router {
             }),
         )
         .route(
+            "/discoveries.js",
+            get(async || {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/discoveries.js"),
+                )
+            }),
+        )
+        .route(
             "/app.js",
             get(async || {
                 (

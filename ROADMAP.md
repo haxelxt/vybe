@@ -31,8 +31,9 @@ VYBE raccoglie la colonna sonora di una stanza temporanea. Ogni fase ha test, un
 
 ## 3 · Le mie scoperte
 
-- [ ] Salvare nel browser una copia del brano alla prima nota, con stanza e data, senza informazioni personali.
-- [ ] Conservare la scoperta dopo cambio o uscita e consentire la cancellazione singola e totale.
+- [x] Salvare il brano destinatario all’invio o il brano dell’indizio al ricambio, con stanza e data, senza riferimenti personali.
+- [x] Conservare la scoperta dopo cambio o uscita e consentire la cancellazione singola e totale.
+- [x] Raccolta locale disponibile dalla home e dalla stanza, con laboratorio separato e date localizzate.
 
 ## 4 · Riepilogo della serata
 

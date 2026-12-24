@@ -26,6 +26,14 @@ Con due partecipanti è facile attribuire il brano dell’altra persona. Anche i
 
 Solo la sessione del creatore riceve i cinque totali cumulativi durante la serata. Contano le sessioni entrate, quelle che hanno condiviso almeno una volta, quelle che hanno inviato almeno una nota e quelle tornate dopo almeno 30 minuti dall’ingresso. Il quinto totale conta le coppie rivelate senza elencarle. Il server usa indicatori interni per evitare doppi conteggi. Le uscite non decrementano i totali. Non vengono mostrate schede individuali, ma in gruppi piccoli anche la variazione di un totale può rendere riconoscibile un’azione.
 
+## Le mie scoperte
+
+Dopo un invio confermato il browser salva in localStorage il titolo, l’artista, la copertina, il nome della stanza e la data della scoperta. Se ricambi salva il brano dell’indizio originale. La copia esclude pseudonimi, avatar, riferimenti di ascolto e nota, codici d’invito e token. Il browser non invia la raccolta al server.
+
+Chi usa lo stesso profilo sulla stessa origine può leggere la raccolta. I nomi delle stanze e le date possono suggerire dove ti trovavi. Anche dopo aver ritirato la nota, lasciato la stanza o riavviato il server, le scoperte restano finché le elimini o il browser cancella i dati del sito. La navigazione privata può perdere i dati alla chiusura. Nel laboratorio la raccolta usa sessionStorage ed è separata da quella personale.
+
+Puoi eliminare un brano o svuotare la raccolta con conferma. Nessuna delle due azioni ritira una nota o revoca una rivelazione.
+
 ## Quanto restano i dati
 
 - **Ascolto manuale** — Rimane visibile per 15 minuti dall’ultimo salvataggio, salvo cambio, interruzione, uscita o chiusura anticipata. Riaprire la scheda non rinnova il brano.

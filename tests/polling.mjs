@@ -46,3 +46,50 @@ test('una stanza scaduta elimina solo il proprio token e tutela una nuova sessio
   if(replaced)assert.equal(JSON.parse(data.get(key)).token,'new');
  }
 });
+
+test('scoperta distinta per stanza con i soli metadati della prima copia',()=>{
+ const storage={getItem(key){return this[key]??null},setItem(key,value){this[key]=value}};
+ const ctx={storage};
+ runInNewContext(read('web/discoveries.js'),ctx);
+ const source={title:'Intro',artist:'The xx',cover:2,nickname:'Leo',ref:'SECRET',noted:true};
+ assert.equal(ctx.rememberTrack(source,'Friday'),'savedTrack');
+ const original=JSON.stringify(storage);
+ assert.ok(!original.includes('Leo')&&!original.includes('SECRET'));
+ source.cover=5;
+ assert.equal(ctx.rememberTrack(source,'Friday'),'alreadySaved');
+ assert.equal(JSON.stringify(storage),original);
+ assert.equal(ctx.rememberTrack(source,'Saturday'),'savedTrack');
+ source.title='Altro';
+ const saved=ctx.savedTracks().find(x=>x.item.room==='Friday').item;
+ assert.deepEqual(JSON.parse(JSON.stringify(saved)),{title:'Intro',artist:'The xx',cover:2,room:'Friday',date:saved.date});
+ assert.equal(ctx.savedTracks().length,2);
+});
+
+test('una nota rifiutata non crea una scoperta',async()=>{
+ const nodes=new Map();
+ const ctx={location:{pathname:'/',search:''},URLSearchParams,localStorage:{},
+  $:selector=>{
+   if(!nodes.has(selector))nodes.set(selector,{close(){},showModal(){},replaceChildren(){}});
+   return nodes.get(selector);
+  },
+  t:k=>k,saves:0};
+ runInNewContext(read('web/app.js').replace(/init\(\);\s*$/,`
+  view={me:{song:{title:'Intro'},listen:'stale'}};
+  snippet=()=>null;
+  action=fn=>fn();
+  api=async()=>{throw new Error('YOUR_SONG_CHANGED')};
+  globalThis.saveDiscovery=()=>saves++;
+ `),ctx);
+ ctx.confirmNote({title:'Outro',ref:'track'});
+ await assert.rejects(ctx.$('#sendNote').onclick(),/YOUR_SONG_CHANGED/);
+ assert.equal(ctx.saves,0);
+});
+
+test('un errore di archiviazione lascia visibile la conferma della nota',()=>{
+ const feedback=['sentOK'];
+ const ctx={storage:{getItem:()=>null,setItem(){throw Error('quota')}},
+  $:()=>({append:msg=>feedback.push(msg.trim())}),t:key=>key};
+ runInNewContext(read('web/discoveries.js'),ctx);
+ ctx.saveDiscovery({title:'Intro',artist:'The xx',cover:2},'Friday');
+ assert.deepEqual(feedback,['sentOK','saveFailed']);
+});

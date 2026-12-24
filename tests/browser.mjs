@@ -309,8 +309,13 @@ async function scenario(width,height){
     const shot=await send('Page.captureScreenshot',{format:'png'},a.session);
     fs.writeFileSync(dir+'/confirm-'+lang+'.png',Buffer.from(shot.data,'base64'));
    }
+   const target=await a("view.songs[0]");
+   assert.equal(await a('savedTracks().length'),0);
    await a.tap('#sendNote');
    await a.until("$('#mail').open && !!$('.withdraw')");
+   const snapshot=await a("savedTracks()[0].item");
+   assert.deepEqual(snapshot,{title:target.title,artist:target.artist,cover:target.cover,room:'Friday',date:snapshot.date});
+   assert.ok(Number.isFinite(snapshot.date));
    await fits(a);
    await a("$('#mail').close()");
    await b.focus();
@@ -328,8 +333,10 @@ async function scenario(width,height){
    await b.until('!view.me.song');
    await b.tap('#received');
    await b.until("$('#mail').open && !!$('#cards .primary')");
+   assert.equal(await b('savedTracks().length'),0);
    await b.tap('#cards .primary');
    await b.until("$('#cards .names')?.textContent==='Ada'");
+   assert.equal(await b('savedTracks()[0].item.title'),'Intro');
    await fits(b);
    await b("$('#mail').close();$('#current').click();$('#title').value='Midnight City';$('#artist').value='M83';$('#song').requestSubmit()");
    await b.until('!!view.me.song');
@@ -346,6 +353,17 @@ async function scenario(width,height){
    assert.ok(await a("view.notes.sent.length===0 && view.notes.resolved.length===1"));
    assert.equal(await a("$('article .listener').textContent.trim()"),'Leo');
    await b.focus();
+   await b("$('#current').click();$('#title').value='Outro';$('#artist').value='M83';choose(5);$('#song').requestSubmit()");
+   await b.until("view.me.song.title==='Outro'");
+   await a.focus();
+   await a.until("view.songs[0]?.title==='Outro'");
+   assert.deepEqual(await a("savedTracks()[0].item"),snapshot);
+   await a.tap('article .note');
+   await a.until("$('#confirmNote').open");
+   await a.tap('#sendNote');
+   await a.until("$('#mail').open && savedTracks().length===2");
+   await a("$('#mail').close()");
+   await b.focus();
    await b("$('#leave').click()");
    await b.until('!session');
    await b.close();
@@ -353,8 +371,40 @@ async function scenario(width,height){
    await a.focus();
    await a.until('view.songs.length===0');
    assert.deepEqual(await a('view.totals'),{participants:2,sharers:2,returns:0,senders:2,pairs:1});
+   await a.tap('footer .library');
+   await a.until("$('#discoveries').open");
+   assert.deepEqual(await a("savedTracks()[1].item"),snapshot);
+   assert.equal(await a("$('.discovery strong').textContent"),'Outro');
+   assert.ok(await a("!$('#savedTracks').innerText.includes('Leo')"));
+   await fits(a);
+   await a("$('#discoveries').close()");
    await a("$('#leave').click()");
    await a.until('!session');
+   await a.close();
+   a=await tab(url,'/',width,height);
+   await a.tap('#entry .library');
+   await a.until("$('#discoveries').open");
+   assert.deepEqual(await a("savedTracks()[1].item"),snapshot);
+   await fits(a);
+   if(width===320){
+    const shot=await send('Page.captureScreenshot',{format:'png'},a.session);
+    fs.writeFileSync(dir+'/discoveries-'+lang+'.png',Buffer.from(shot.data,'base64'));
+   }
+   await a.tap('.discovery button');
+   await a.until('savedTracks().length===1');
+   assert.deepEqual(await a("savedTracks()[0].item"),snapshot);
+   await a.tap('#clearCollection');
+   await a.until("$('#confirmClear').open");
+   await fits(a);
+   await a.tap('#cancelClear');
+   await a.until("!$('#confirmClear').open");
+   assert.equal(await a('savedTracks().length'),1);
+   await a.tap('#clearCollection');
+   await a.until("$('#confirmClear').open");
+   await a.tap('#removeAll');
+   await a.until("$('#savedTracks').innerText===t('emptyCollection')");
+   await a("$('#discoveries').close()");
+   assert.equal(await a('savedTracks().length'),0);
    assert.equal(await a("restore('"+code+"')"),null);
    assert.equal(await a("restore('"+second.code+"').token"),second.token);
   }

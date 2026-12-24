@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="/style.css">
 <script defer src="/art.js"></script>
 <script defer src="/i18n.js"></script>
+<script defer src="/discoveries.js"></script>
 <script defer src="/app.js"></script>
 </head>
 <body>
@@ -43,6 +44,7 @@
 </div>
 </form>
 <button id="demo" class="primary" hidden data-t="demo"></button>
+<button class="library" data-t="discoveries" aria-haspopup="dialog"></button>
 </section>
 <section id="room" hidden>
 <h1 id="roomName"></h1>
@@ -62,7 +64,8 @@
 <h2 data-t="live"></h2>
 <p id="reason" class="hint" data-t="mutual"></p>
 <div id="list"></div>
-<footer><button id="received" aria-haspopup="dialog"></button><button id="current"></button></footer>
+<footer><div class="footTools"><button id="received" aria-haspopup="dialog"></button>
+<button class="library" data-label="discoveries" aria-haspopup="dialog"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 4Q5 2 7 2H17Q19 2 19 4V22L12 17L5 22Z"/></svg><span data-t="shortCollection"></span></button></div><button id="current"></button></footer>
 </section>
 </main>
 <dialog id="editor">
@@ -94,5 +97,19 @@
 </div>
 <p id="feedback" role="status"></p>
 <div id="cards"></div>
+</dialog>
+<dialog id="discoveries" aria-labelledby="collectionTitle">
+<button class="close" data-t="close"></button>
+<h2 id="collectionTitle" data-t="discoveries"></h2>
+<p id="collectionInfo"></p>
+<p id="collectionStatus" role="status"></p>
+<div id="savedTracks"></div>
+<button id="clearCollection" data-t="clearCollection"></button>
+</dialog>
+<dialog id="confirmClear" aria-labelledby="clearTitle">
+<h2 id="clearTitle" data-t="clearCollection"></h2>
+<p data-t="confirmClear"></p>
+<button id="cancelClear" autofocus data-t="cancel"></button>
+<button id="removeAll" data-t="removeAll"></button>
 </dialog>
 </body></html>

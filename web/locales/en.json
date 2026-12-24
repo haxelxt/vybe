@@ -76,5 +76,20 @@
   "sentOK": "Note sent",
   "withdrawn": "Note withdrawn",
   "revealed": "You can now see each other’s names until the room closes.",
-  "known": "You already know each other’s names. This note won’t need a reply."
+  "known": "You already know each other’s names. This note won’t need a reply.",
+  "discoveries": "My discoveries",
+  "shortCollection": "Discoveries",
+  "emptyCollection": "Send or return a note to save a track here.",
+  "localCollection": "Saved in this browser without listener details.",
+  "labCollection": "Test collection for this tab only.",
+  "removeDiscovery": "Remove",
+  "removed": "Track removed.",
+  "clearCollection": "Clear collection",
+  "confirmClear": "Remove all saved tracks from this collection? This cannot be undone.",
+  "removeAll": "Remove all",
+  "cancel": "Cancel",
+  "savedTrack": "Track saved to My discoveries.",
+  "alreadySaved": "Track already saved.",
+  "saveFailed": "Couldn’t save the track in this browser.",
+  "collectionFailed": "Can’t access the collection in this browser."
 }

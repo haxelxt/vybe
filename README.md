@@ -25,6 +25,16 @@ Il [laboratorio](http://127.0.0.1:4317/lab) crea una stanza di prova isolata con
 
 Ogni nota dura 15 minuti dall’invio, al massimo fino alla chiusura della stanza. Ritiro, scadenza o uscita di uno dei due annullano una nota in attesa. Ogni mittente può avere fino a cinque note in attesa nella stanza, una per singolo ascolto. Puoi quindi inviarne una anche al brano successivo della stessa persona. Alla rivelazione si risolvono tutte le note della coppia e si liberano i relativi posti. Tra persone già rivelate i nuovi invii compaiono direttamente nelle note ricambiate.
 
+## Le mie scoperte
+
+Apri **Scoperte** dalla barra della stanza o **Le mie scoperte** dalla home. [Anteprima italiana](docs/scoperte-it.png) · [English preview](docs/scoperte-en.png)
+
+- Quando il server conferma l’invio di una nota, il browser salva il brano a cui l’hai mandata. Se premi **Ricambia**, salva il brano che il mittente ascoltava all’invio. Ricevere una nota non salva nulla.
+- La raccolta mostra prima le scoperte più recenti. A parità di titolo, artista e nome della stanza conserva la prima copertina e la prima data. Due stanze omonime condividono questo criterio.
+- Cambi di ascolto, ritiro e scadenza della nota, uscita e chiusura della stanza lasciano intatta la raccolta. Dopo un’eliminazione puoi salvare di nuovo il brano con una nuova nota.
+- Usa **Elimina** per un singolo brano o **Svuota la raccolta** e conferma per cancellare tutto. La cancellazione non modifica le note o le sessioni.
+- La raccolta è locale al profilo del browser e all’origine, inclusa la porta. Nel laboratorio rimane separata e dura solo per la sessione della scheda.
+
 ## Sessione e dati
 
 Il server emette un token casuale di 256 bit. Il browser lo conserva in localStorage, separatamente per ogni codice stanza (sessionStorage nel laboratorio) e lo invia nell’intestazione Authorization. Il link contiene solo il codice della stanza. Chiunque abbia il codice e accesso al server locale può entrare. Usa dati di prova e mantieni il servizio su localhost.

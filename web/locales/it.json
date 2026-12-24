@@ -76,5 +76,20 @@
   "sentOK": "Nota inviata",
   "withdrawn": "Nota ritirata",
   "revealed": "Ora vedete i vostri nomi fino alla chiusura della stanza.",
-  "known": "Vedete già i vostri nomi. Questa nota non richiede una risposta."
+  "known": "Vedete già i vostri nomi. Questa nota non richiede una risposta.",
+  "discoveries": "Le mie scoperte",
+  "shortCollection": "Scoperte",
+  "emptyCollection": "Invia o ricambia una nota per salvare qui un brano.",
+  "localCollection": "Salvate in questo browser senza dati su chi ascoltava.",
+  "labCollection": "Raccolta di prova solo per questa scheda.",
+  "removeDiscovery": "Elimina",
+  "removed": "Brano eliminato.",
+  "clearCollection": "Svuota la raccolta",
+  "confirmClear": "Eliminare tutti i brani della raccolta? Non potrai recuperarli.",
+  "removeAll": "Elimina tutto",
+  "cancel": "Annulla",
+  "savedTrack": "Brano salvato in Le mie scoperte.",
+  "alreadySaved": "Brano già in raccolta.",
+  "saveFailed": "Impossibile salvare il brano in questo browser.",
+  "collectionFailed": "Impossibile accedere alla raccolta in questo browser."
 }
