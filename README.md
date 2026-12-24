@@ -31,13 +31,13 @@ Riavvia con Cargo dopo modifiche ai file web. Lo stato è in memoria e il riavvi
 2. Nella scheda di Alex premi la nota accanto al brano di Giulia. Nella scheda di Giulia premi il contatore in basso per vedere il mittente. Un secondo clic di Alex annulla la nota.
 3. Come Giulia tocca il tuo brano nella barra inferiore per modificare titolo, artista e copertina. Le note appartengono alla singola condivisione e si azzerano quando cambia. La simulazione non riproduce audio.
 4. Nel simulatore di Giulia imposta Est a 200, Nord a 0 e premi **Sposta**. Con Alex alla posizione iniziale Giulia esce dai 150 m e compare a 1 km. Usa **Ripristina** per annullare lo spostamento.
-5. Premendo **Visibile** sospendi la scoperta in entrambe le direzioni per quel profilo.
+5. Premendo **Visibile** sospendi la scoperta in entrambe le direzioni per quel profilo e ritiri tutte le note inviate.
 
 ## Limiti
 
 I sette profili sono attori di prova sempre presenti, anche quando chiudi la scheda. Chi ha accesso al simulatore può controllarli tutti. Nessuna autenticazione. Non esporre il servizio su Internet e usa solo dati fittizi.
 
-Le coordinate sono metri su un piano locale. Il server include le persone sul bordo del cerchio. Il raggio è un filtro di chi guarda. Le icone sul radar hanno posizioni illustrative senza direzione geografica. La pagina attiva aggiorna il radar ogni 1,25 secondi. Nessun accesso a GPS, geofencing nativo, Bluetooth o API musicali. Nessun match o messaggio.
+Le coordinate sono metri su un piano locale. Il server include le persone sul bordo del cerchio. Il raggio è un filtro di chi guarda. Le icone sul radar hanno posizioni illustrative senza direzione geografica. L’elenco segue l’ID dei profili. Raggi e fasce possono comunque rivelare la posizione, come spiega l’[analisi della privacy](docs/privacy.md). La pagina attiva tenta una lettura ogni 1,25 secondi se libera. Le richieste scadono dopo 8 secondi. Nessun accesso a GPS, geofencing nativo, Bluetooth o API musicali. Nessun match o messaggio.
 
 ## Verifiche
 

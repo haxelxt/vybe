@@ -38,9 +38,11 @@ Il simulatore calcola le distanze su un piano. Il geofencing del sistema operati
 |---|---|---|
 | Bar | Spostare Giulia da 149 a 150 e poi a 151 m con precisione ideale | A 150 m è inclusa. Dopo l’uscita confermata scompare dal filtro di 150 m. |
 | Metropolitana | Muovere due profili insieme e interrompere gli aggiornamenti di uno | Alla scadenza il profilo scompare. La vicinanza non viene presentata come prova dello stesso vagone. |
-| Centro città | Posizionare utenti a 20, 150, 1.000 e 1.001 m | I tre filtri mostrano rispettivamente 1, 2 e 3 persone, in ordine di distanza. |
+| Centro città | Posizionare utenti a 20, 150, 1.000 e 1.001 m | I tre filtri mostrano rispettivamente 1, 2 e 3 persone, in ordine di ID. |
 
 **Criterio di completamento** — Ogni scenario ha un test automatico. Un aggiornamento vecchio non riattiva una presenza scaduta o disattivata.
+
+Prima di usare posizioni reali, valutare le [contromisure per la privacy](docs/privacy.md).
 
 ## 0.4 · Separare il simulatore dalle sessioni personali
 

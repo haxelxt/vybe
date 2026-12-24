@@ -227,7 +227,7 @@ impl Lab {
             None => {}
         }
         let me = &self.0[id];
-        let mut visible: Vec<_> = self
+        let nearby = self
             .0
             .iter()
             .enumerate()
@@ -238,10 +238,6 @@ impl Lab {
                     && !p.waiting()
                     && distance2(me, p) <= radius * radius
             })
-            .collect();
-        visible.sort_by_key(|(_, p)| distance2(me, p));
-        let nearby = visible
-            .into_iter()
             .map(|(i, p)| Listener {
                 id: i,
                 song: p.song.clone(),
@@ -433,5 +429,21 @@ mod tests {
         .unwrap();
         assert!(lab.run(0, 150, heart(false)).is_err());
         assert_eq!(lab.run(1, 150, None).unwrap().hearts, vec![0]);
+    }
+
+    #[test]
+    fn ordine_indipendente_dalla_posizione() {
+        let mut lab = Lab::default();
+        for x in [19, 1] {
+            lab.run(1, 20, Some(Action::Move { x, y: 0 })).unwrap();
+            let ids: Vec<_> = lab
+                .run(0, 20, None)
+                .unwrap()
+                .nearby
+                .into_iter()
+                .map(|p| p.id)
+                .collect();
+            assert_eq!(ids, [1, 2]);
+        }
     }
 }
