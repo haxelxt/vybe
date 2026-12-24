@@ -46,6 +46,14 @@ cargo test --locked --offline
 cargo clippy --locked --offline --all-targets -- -D warnings
 ```
 
+### Prove del client
+
+Con Rust stabile, Node.js 22 o successivo e Google Chrome installati, esegui `node tests/browser.mjs` dalla radice del repository. Su Windows lo script cerca Chrome in Program Files, sugli altri sistemi cerca `google-chrome` nel PATH. Per indicare un eseguibile diverso imposta `CHROME_PATH`.
+
+Il comando compila in `target/browser`, usa un profilo temporaneo di Chrome e ripete due volte le tre dimensioni. Ogni scenario avvia una nuova simulazione su 127.0.0.1 con porta libera assegnata dal sistema e la arresta per provare la disconnessione. Il riavvio ripristina i dati iniziali senza intervenire sulla sessione normale.
+
+Per verificare separatamente il polling esegui `node --test tests/polling.mjs`. GitHub Actions esegue entrambe le suite, i test Rust e Clippy a ogni push e pull request.
+
 ## Prova Android via USB (sperimentale)
 
 1. Avvia la versione aggiornata con cargo run --locked --offline sulla porta 4317 dopo aver chiuso eventuali versioni precedenti. Per tenere aperta una vecchia sessione usa $env:VYBE_PORT='14317' e cargo run --locked --offline --target-dir target/phone, poi apri la porta 14317 nel browser e usa adb reverse tcp:4317 tcp:14317.

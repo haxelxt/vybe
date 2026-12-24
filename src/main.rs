@@ -105,6 +105,7 @@ async fn main() -> std::io::Result<()> {
         .parse::<u16>()
         .expect("Porta non valida");
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await?;
+    let port = listener.local_addr()?.port();
     println!("VYBE Lab  http://127.0.0.1:{port}  |  Ctrl+C per uscire");
     axum::serve(listener, app).await
 }

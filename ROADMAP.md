@@ -19,12 +19,13 @@ Il simulatore calcola le distanze su un piano. Il geofencing del sistema operati
 
 ## 0.2 · Rendere ripetibili le prove su smartphone
 
-**Prossimo lavoro consigliato.** Portare i test del browser in una cartella versionata, con istruzioni e dati iniziali ripristinabili. Oggi lo script di prova è nella cartella temporanea di compilazione.
+Le [istruzioni di prova](README.md#prove-del-client) descrivono come eseguire due volte la suite Chrome con dati iniziali ripristinati.
 
-- [ ] Eseguire i test su un server isolato per preservare la sessione dell’utente.
-- [ ] Verificare elenco, dettaglio, radar e cambio brano alle tre dimensioni già provate.
-- [ ] Provare titoli lunghi, tastiera virtuale, elenco vuoto, connessione interrotta e ritorno in primo piano.
-- [ ] Controllare che la barra inferiore non copra l’ultima riga e che i comandi siano accessibili con tastiera e tocco.
+- [x] Eseguire i test su un server isolato per preservare la sessione dell’utente.
+- [x] Verificare elenco, dettaglio, radar e cambio brano alle tre dimensioni già provate.
+- [x] Provare titoli lunghi, risposta lenta, elenco vuoto, connessione interrotta e ritorno in primo piano.
+- [x] Controllare che la barra inferiore non copra l’ultima riga e aprire il radar e il dettaglio con tastiera e tocco simulati.
+- [ ] Verificare la tastiera virtuale su dispositivo e completare le prove di accessibilità degli altri comandi.
 
 **Criterio di completamento** — Da una copia pulita del progetto, un solo comando esegue le prove due volte con gli stessi risultati. Alex invia e ritira una nota, Giulia vede il conteggio aggiornato tornando alla scheda.
 
