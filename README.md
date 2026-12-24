@@ -6,20 +6,20 @@
 
 Con Rust stabile esegui `cargo run --locked` dalla cartella vybe. Puoi aggiungere `--offline` se le dipendenze sono in cache. Apri [VYBE](http://127.0.0.1:4317/). Il server Axum ascolta solo su 127.0.0.1. La variabile VYBE_PORT cambia la porta. Ctrl+C arresta il server e cancella le stanze in memoria. Riavvia dopo le modifiche ai file web incorporati.
 
-## Prova in due schede
+## Prova con due utenti sullo stesso computer
 
 1. Inserisci uno pseudonimo, scegli **Crea una stanza**, scrivi il nome e indica la durata in minuti (15–1440). Chi crea entra subito.
-2. Copia il link di invito e incollalo in una nuova scheda indipendente, oppure apri la home e inserisci il codice di otto caratteri. Scegli un altro pseudonimo. Il link funziona solo dove è raggiungibile lo stesso localhost.
-3. Nella barra inferiore scegli **Condividi un brano**, inserisci titolo e artista e scegli una copertina. Nell’altra scheda tocca il brano per il dettaglio. La condivisione riguarda i metadati, senza riproduzione audio.
+2. Copia il link di invito e incollalo in una finestra privata o in un secondo profilo del browser. In alternativa, nello stesso secondo profilo apri la home e inserisci il codice di otto caratteri. Scegli un altro pseudonimo. Il link funziona solo dove è raggiungibile lo stesso localhost.
+3. Nella barra inferiore scegli **Condividi un brano**, inserisci titolo e artista e scegli una copertina. Nell’altra finestra tocca il brano per il dettaglio. La condivisione riguarda i metadati, senza riproduzione audio.
 4. Per ritirare il brano usa **Interrompi condivisione**. **Esci** invalida la sessione e il collegamento al telefono. Alla scadenza il server rifiuta ingressi e azioni. La scheda visibile aggiorna la vista ogni 1,25 secondi con timeout di 8 secondi.
 
 Il [laboratorio](http://127.0.0.1:4317/lab) crea una stanza di prova isolata con sette profili simulati. I vecchi documenti su radar e distanze descrivono il prototipo precedente.
 
 ## Sessione e dati
 
-Il server emette un token casuale di 256 bit. Il browser lo conserva in sessionStorage e lo invia nell’intestazione Authorization. Il link contiene solo il codice della stanza. Chiunque abbia il codice e accesso al server locale può entrare. Usa dati di prova e mantieni il servizio su localhost.
+Il server emette un token casuale di 256 bit. Il browser lo conserva in localStorage, separatamente per ogni codice stanza (sessionStorage nel laboratorio) e lo invia nell’intestazione Authorization. Il link contiene solo il codice della stanza. Chiunque abbia il codice e accesso al server locale può entrare. Usa dati di prova e mantieni il servizio su localhost.
 
-Ricaricare conserva la sessione. Duplicare una scheda può copiarne la sessione. Chiudere la scheda senza uscire può lasciare visibile il brano manuale fino alla scadenza. Le stanze scadute restano in memoria fino al riavvio.
+Riapri il link o reinserisci il codice nello stesso profilo e sulla stessa origine per riprendere la sessione dopo la chiusura della scheda. Le schede dello stesso profilo condividono la sessione della stanza. **Esci** cancella solo la credenziale di quella stanza. La chiusura di tutte le finestre private può cancellare i dati della navigazione privata. Chiudere la scheda senza uscire può lasciare visibile il brano manuale fino alla scadenza. Le stanze scadute restano in memoria fino al riavvio.
 
 I contatori interni registrano una volta per sessione la prima condivisione e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Le letture periodiche non contano come ritorni. Nessuna esportazione di dati personali.
 

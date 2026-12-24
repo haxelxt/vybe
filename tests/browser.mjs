@@ -37,8 +37,8 @@ function send(method,params={},sessionId){
   p.stdio[3].write(JSON.stringify({method,id,params,sessionId})+'\0');
  });
 }
-async function tab(url,i,width,height){
- const {targetId}=await send('Target.createTarget',{url:'about:blank'});
+async function tab(url,i,width,height,browserContextId){
+ const {targetId}=await send('Target.createTarget',{url:'about:blank',browserContextId});
  const {sessionId:s}=await send('Target.attachToTarget',{targetId,flatten:true});
  await send('Runtime.enable',{},s);
  await send('Emulation.setDeviceMetricsOverride',{width,height,mobile:true,deviceScaleFactor:1},s);
@@ -119,7 +119,7 @@ async function scenario(width,height){
   const [line]=await Promise.race([once(lines,'line'),stopped]);
   const url=line.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
   await protocol(url);
-  const a=await tab(url,'/',width,height);
+  let a=await tab(url,'/',width,height);
   for(const lang of ['en','it']){
    await a("$('#language').value='"+lang+"';$('#language').dispatchEvent(new Event('change'))");
    await wait(150);
@@ -137,7 +137,22 @@ async function scenario(width,height){
    await fits(a);
    assert.ok(await a("$('#current').scrollHeight<=$('#current').clientHeight"));
    const code=await a('view.code');
-   const b=await tab(url,'/?room='+code,width,height);
+   const original=await a('session.token');
+   await a.close();
+   const other=await tab(url,'/',width,height);
+   await other("$('#create').click();$('#nickname').value='Ada';$('#name').value='Other';$('#enter').requestSubmit()");
+   await other.until('!!view');
+   const second=await other('session');
+   await other.close();
+   a=await tab(url,'/?room='+code,width,height);
+   await a.until('!!view');
+   assert.equal(await a('session.token'),original);
+   assert.equal(await a("restore('"+second.code+"').token"),second.token);
+   const {browserContextId}=await send('Target.createBrowserContext');
+   const b=await tab(url,'/?room='+code,width,height,browserContextId);
+   await b("$('#language').value='"+lang+"';$('#language').dispatchEvent(new Event('change'))");
+   await wait(150);
+   await b.until("document.documentElement.lang==='"+lang+"' && !!document.querySelector('main:not([hidden])')");
    assert.equal(await b("$('#code').value"),code);
    await b("$('#nickname').value='Leo';$('#enter').requestSubmit()");
    await b.until('!!view');
@@ -165,10 +180,13 @@ async function scenario(width,height){
    await b("$('#leave').click()");
    await b.until('!session');
    await b.close();
+   await send('Target.disposeBrowserContext',{browserContextId});
    await a.focus();
    await a.until('view.songs.length===0');
    await a("$('#leave').click()");
    await a.until('!session');
+   assert.equal(await a("restore('"+code+"')"),null);
+   assert.equal(await a("restore('"+second.code+"').token"),second.token);
   }
   await a.close();
   const lab=await tab(url,'/lab',width,height);

@@ -1,9 +1,13 @@
 'use strict';
 const lab=location.pathname==='/lab';
-const invite=new URLSearchParams(location.search).get('room');
-const storageKey=lab?'lab':'room';
-let session=JSON.parse(sessionStorage.getItem(storageKey));
-if(invite && session?.code!==invite)session=null;
+const invite=new URLSearchParams(location.search).get('room')?.toUpperCase();
+const storage=lab?sessionStorage:localStorage;
+const storageKey=code=>lab?'lab':'vybe.room.'+code;
+function restore(code){
+ if(!lab && !/^[A-F0-9]{8}$/.test(code))return null;
+ return JSON.parse(storage.getItem(storageKey(code)));
+}
+let session=restore(invite);
 let view,choice=0,busy=false,reading,lastList;
 const statusText=key=>$('#status').textContent=key?t(key):'';
 
@@ -16,7 +20,7 @@ async function api(path,method='GET',body,signal){
  return response.json();
 }
 function reset(key){
- sessionStorage.removeItem(storageKey);
+ if(restore(session.code)?.token===session.token)storage.removeItem(storageKey(session.code));
  session=view=null;
  lastList=null;
  document.querySelectorAll('dialog').forEach(d=>d.close());
@@ -96,12 +100,13 @@ function choose(index){
  choice=index;
  document.querySelectorAll('#covers button').forEach((el,i)=>el.setAttribute('aria-pressed',i===index));
 }
-function enter(path,input){
+function enter(path,input,code){
  return action(async()=>{
-  session=await api(path,'POST',input);
-  sessionStorage.setItem(storageKey,JSON.stringify(session));
+  const previous=restore(code);
+  session=previous||await api(path,'POST',input);
+  storage.setItem(storageKey(session.code),JSON.stringify(session));
   if(!lab)history.replaceState(null,'','/?room='+session.code);
-  render(await api('room'));
+  render(previous?await api('me/reopen','POST'):await api('room'));
  });
 }
 async function init(){
@@ -119,7 +124,7 @@ async function init(){
   if($('#creating').hidden){
    const code=$('#code').value.trim().toUpperCase();
    if(!/^[A-F0-9]{8}$/.test(code))return statusText('ROOM_NOT_FOUND');
-   enter('rooms/'+code+'/join',{nickname});
+   enter('rooms/'+code+'/join',{nickname},code);
   }else enter('rooms',{nickname,name:$('#name').value,minutes:Number($('#minutes').value)});
  };
  $('#leave').onclick=()=>action(async()=>{

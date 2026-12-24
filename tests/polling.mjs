@@ -15,7 +15,7 @@ test('stesse chiavi per italiano e inglese su web e Android',()=>{
 
 test('una sola lettura in corso, azione prevalente anche su risposta obsoleta',async()=>{
  const calls=[],updates=[];
- const ctx={location:{pathname:'/',search:''},sessionStorage:{getItem:()=>'{"token":"abc"}'},
+ const ctx={location:{pathname:'/',search:'?room=ABCDEF12'},localStorage:{getItem:()=>'{"token":"abc"}'},
   URLSearchParams,AbortSignal,AbortController,document:{hidden:false},$:()=>({}),
   fetch:(path,opts)=>new Promise(resolve=>calls.push({path,opts,reply:()=>resolve({ok:true,json:async()=>1})})),
   updates};
