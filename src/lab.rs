@@ -159,8 +159,13 @@ impl Lab {
             }
             Some(Action::Visibility { active }) => {
                 me.active = active;
-                if !active && me.automatic {
-                    me.reset_listen();
+                if !active {
+                    if me.automatic {
+                        me.reset_listen();
+                    }
+                    for p in &mut self.0 {
+                        p.hearts.remove(&id);
+                    }
                 }
             }
             Some(Action::ResetPosition) => me.position = START[id],
@@ -201,10 +206,11 @@ impl Lab {
                 let other = self.0.get(target).ok_or("Profilo inesistente")?;
                 let me = &self.0[id];
                 if id == target
-                    || !me.active
-                    || other.waiting()
-                    || !other.active
-                    || distance2(me, other) > radius * radius
+                    || (liked
+                        && (!me.active
+                            || other.waiting()
+                            || !other.active
+                            || distance2(me, other) > radius * radius))
                 {
                     return Err("Profilo non disponibile nel radar");
                 }
@@ -372,5 +378,60 @@ mod tests {
         assert_eq!(lab.run(0, 150, None).unwrap().nearby.len(), 4);
         assert!(lab.run(0, 2000, None).is_err());
         assert!(lab.run(10, 20, None).is_err());
+    }
+    #[test]
+    fn ritiro_fuori_radar() {
+        for (id, action) in [
+            (1, Action::Move { x: 200, y: 0 }),
+            (1, Action::Visibility { active: false }),
+            (0, Action::Visibility { active: false }),
+        ] {
+            let mut lab = Lab::default();
+            lab.run(0, 150, heart(true)).unwrap();
+            lab.run(2, 150, heart(true)).unwrap();
+            lab.run(id, 150, Some(action)).unwrap();
+            assert!(lab.run(0, 150, heart(true)).is_err());
+            lab.run(0, 150, heart(false)).unwrap();
+            assert_eq!(lab.run(1, 150, None).unwrap().hearts, vec![2]);
+        }
+    }
+
+    #[test]
+    fn invisibilita_ritira_tutte_le_note_inviate() {
+        let mut lab = Lab::default();
+        for target in [1, 6] {
+            lab.run(
+                0,
+                1000,
+                Some(Action::Heart {
+                    target,
+                    revision: 1,
+                    liked: true,
+                }),
+            )
+            .unwrap();
+        }
+        lab.run(0, 20, Some(Action::Visibility { active: false }))
+            .unwrap();
+        assert!(lab.0.iter().all(|p| !p.hearts.contains(&0)));
+    }
+
+    #[test]
+    fn ritiro_superato_preserva_la_nuova_nota() {
+        let mut lab = Lab::default();
+        let song = lab.0[0].song.clone();
+        lab.run(1, 150, Some(Action::Share { song })).unwrap();
+        lab.run(
+            0,
+            150,
+            Some(Action::Heart {
+                target: 1,
+                revision: 2,
+                liked: true,
+            }),
+        )
+        .unwrap();
+        assert!(lab.run(0, 150, heart(false)).is_err());
+        assert_eq!(lab.run(1, 150, None).unwrap().hearts, vec![0]);
     }
 }
