@@ -21,7 +21,7 @@ Il server emette un token casuale di 256 bit. Il browser lo conserva in localSto
 
 Riapri il link o reinserisci il codice nello stesso profilo e sulla stessa origine per riprendere la sessione dopo la chiusura della scheda. Le schede dello stesso profilo condividono la sessione della stanza. **Esci** cancella solo la credenziale di quella stanza. La chiusura di tutte le finestre private può cancellare i dati della navigazione privata. Un brano manuale resta visibile per 15 minuti dall’ultimo salvataggio, al massimo fino alla chiusura della stanza. Salvare di nuovo rinnova la durata. Le letture automatiche e le riaperture non la prolungano. Le stanze scadute restano in memoria fino al riavvio.
 
-I contatori interni registrano una volta per sessione la prima condivisione e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Le letture periodiche non contano come ritorni. Nessuna esportazione di dati personali.
+Durante la serata solo la sessione che ha creato la stanza può aprire **Totali della stanza**. Il totale dei partecipanti include il creatore e chi è uscito. Un nuovo ingresso dopo **Esci** conta di nuovo e non restituisce il ruolo di creatore. Le riaperture con la stessa sessione non duplicano i partecipanti. Gli altri due contatori registrano una volta per sessione la prima condivisione e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Le letture periodiche non contano come ritorni. Nessuna esportazione di dati personali.
 
 ## Android via USB
 

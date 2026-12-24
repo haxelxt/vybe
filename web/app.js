@@ -25,6 +25,8 @@ function reset(key){
  lastList=null;
  document.querySelectorAll('dialog').forEach(d=>d.close());
  $('#link').hidden=true;
+ $('#totals').open=false;
+ document.querySelectorAll('#totals dd').forEach(el=>el.textContent='');
  $('#room').hidden=true;
  $('#entry').hidden=false;
  statusText(key);
@@ -70,6 +72,12 @@ function render(data){
  $('#expires').textContent=t('ends')+' '+new Intl.DateTimeFormat(lang,{dateStyle:'short',timeStyle:'short'}).format(data.expires);
  $('#roomCode').textContent=lab?t('lab'):data.code;
  $('#invite').hidden=lab;
+ $('#totals').hidden=!data.totals;
+ if(data.totals){
+  for(const key of ['participants','sharers','returns']){
+   $('#'+key).textContent=data.totals[key].toLocaleString(lang);
+  }
+ }
  const state=JSON.stringify([data.songs,data.me]);
  if(state===lastList)return;
  lastList=state;

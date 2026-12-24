@@ -87,6 +87,8 @@ async function protocol(url){
  const song={title:'Intro',artist:'The xx',cover:2};
  const a=await request('rooms','POST',null,room);
  const b=await request('rooms/'+a.code+'/join','POST',null,{nickname:'Bob'});
+ assert.deepEqual((await request('room','GET',a.token)).totals,{participants:2,sharers:0,returns:0});
+ assert.ok(!('totals' in await request('room?creator=true','GET',b.token)));
  const other=await request('rooms','POST',null,room);
  const lab=await request('lab','POST',null,room);
  await request('rooms/'+lab.code+'/join','POST',null,{nickname:'Bob'},404);
@@ -108,6 +110,8 @@ async function protocol(url){
  assert.equal((await request('room','GET',a.token)).me.song.title,'Manual');
  await request('me/leave','POST',a.token);
  await request('room','GET',a.token,undefined,401);
+ const next=await request('rooms/'+a.code+'/join','POST',null,{nickname:'Ada'});
+ assert.ok(!('totals' in await request('room','GET',next.token)));
  assert.deepEqual((await request('room','GET',b.token)).songs,[]);
 }
 
@@ -147,6 +151,9 @@ async function scenario(width,height){
    a=await tab(url,'/?room='+code,width,height);
    await a.until('!!view');
    assert.equal(await a('session.token'),original);
+   assert.equal(await a('view.totals.participants'),1);
+   await a("$('#totals summary').click()");
+   await fits(a);
    assert.equal(await a("restore('"+second.code+"').token"),second.token);
    const {browserContextId}=await send('Target.createBrowserContext');
    const b=await tab(url,'/?room='+code,width,height,browserContextId);
@@ -157,6 +164,7 @@ async function scenario(width,height){
    await b("$('#nickname').value='Leo';$('#enter').requestSubmit()");
    await b.until('!!view');
    assert.notEqual(await a('session.token'),await b('session.token'));
+   assert.ok(await b("$('#totals').hidden && !('totals' in view)"));
    await b.tap('#current');
    await b.until("$('#editor').open");
    await fits(b);
@@ -166,6 +174,8 @@ async function scenario(width,height){
    await a.focus();
    await a.until("!!$('article button')");
    await fits(a);
+   assert.deepEqual(await a('view.totals'),{participants:2,sharers:1,returns:0});
+   await a("$('#totals').open=false;scrollTo(0,0)");
    await a.tap('article button');
    await a.until("$('#detail').open");
    await fits(a);
@@ -183,6 +193,7 @@ async function scenario(width,height){
    await send('Target.disposeBrowserContext',{browserContextId});
    await a.focus();
    await a.until('view.songs.length===0');
+   assert.deepEqual(await a('view.totals'),{participants:2,sharers:1,returns:0});
    await a("$('#leave').click()");
    await a.until('!session');
    assert.equal(await a("restore('"+code+"')"),null);

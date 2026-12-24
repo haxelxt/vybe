@@ -67,3 +67,7 @@ button:disabled{opacity:.55}
 .avatar{width:48px;height:48px;flex:none}
 #current strong,#current small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #current span{min-width:0}
+summary{cursor:pointer;padding:12px 0;color:var(--soft)}
+dl{background:var(--lift);border-radius:16px;margin:0;padding:14px}
+dl div{display:flex;justify-content:space-between;gap:12px;padding:4px 0}
+dd{color:var(--accent);font-weight:700;margin:0}

@@ -50,6 +50,7 @@ pub struct Member {
     bridge: Option<String>,
     last_update: Option<Instant>,
     pub order: u64,
+    creator: bool,
     shared: bool,
     joined: Option<Instant>,
     reopened: bool,
@@ -72,6 +73,7 @@ struct Room {
     name: String,
     lab: bool,
     last_order: u64,
+    participants: usize,
     sharers: usize,
     returns: usize,
     deadline: Instant,
@@ -92,10 +94,12 @@ impl Room {
         self.members.insert(
             token.clone(),
             Member {
+                creator: self.participants == 0,
                 joined: Some(Instant::now()),
                 ..Member::new(field(name)?, None)
             },
         );
+        self.participants += 1;
         Ok(Json(json!({"token":token,"code":code})))
     }
 }
@@ -125,6 +129,7 @@ fn create(state: Shared, input: Create, lab: bool) -> Reply {
         name: field(input.name)?,
         lab,
         last_order: 0,
+        participants: 0,
         sharers: 0,
         returns: 0,
         deadline: Instant::now() + duration,
@@ -291,12 +296,20 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
         .collect();
     active.sort_unstable_by_key(|(order, _)| *order);
     let songs: Vec<_> = active.into_iter().map(|(_, song)| song).collect();
-    Ok(Json(json!({
+    let mut view = json!({
         "code": code, "name": room.name, "lab": room.lab, "expires": room.expires,
         "me": {"nickname": me.name, "song": me.song, "automatic": me.bridge.is_some(),
                "pairing": me.pairing.as_ref().is_some_and(|(_,until)|Instant::now()<*until)},
         "songs": songs
-    })))
+    });
+    if me.creator && !room.lab {
+        view["totals"] = json!({
+            "participants":room.participants,
+            "sharers":room.sharers,
+            "returns":room.returns
+        });
+    }
+    Ok(Json(view))
 }
 
 pub fn routes() -> Router {
@@ -488,6 +501,10 @@ mod tests {
             act(Action::Reopen);
             act(Action::Manual(Some(song())));
         }
+        assert_eq!(
+            act(Action::View)["totals"],
+            json!({"participants":1,"sharers":1,"returns":1})
+        );
         act(Action::Leave);
         let rooms = s.lock().unwrap();
         assert_eq!((rooms[&code].returns, rooms[&code].sharers), (1, 1));
