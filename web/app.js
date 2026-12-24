@@ -2,7 +2,8 @@
 const $ = s => document.querySelector(s);
 const fromUrl = Number(new URLSearchParams(location.search).get('user'));
 const id = Number.isInteger(fromUrl) && fromUrl >= 0 && fromUrl < 7 ? fromUrl : 0;
-let radius = 150, view, choice, request = 0, busy = false, timer;
+let radius = 150, view, choice, reading, timer;
+const actions=[];
 const noteIcon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 17V4l11-2v5l-8 1.5V17c0 3-2.7 5-6 5-2.5 0-4-1.3-4-3.2S5 15 8 15c.8 0 1.5.1 2 .3Z"/></svg>';
 const esc = s => s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
 const palette = ['#ff692f','#ff94bf','#92ebcd','#ffdf46','#b7a3ff','#c6f47c','#8ed8ff'];
@@ -59,16 +60,44 @@ function notify(msg) {
  timer=setTimeout(()=>$('#toast').hidden=true,3000);
 }
 
-async function sync(action) {
- if(busy) return false;
- const ticket=++request;
- busy=!!action;
+function cancelRead(){
+ reading?.abort();
+ reading=null;
+}
+
+function sync(action) {
+ if(!action){
+  if(!reading && !actions.length) return send(null,radius);
+  return;
+ }
+ cancelRead();
+ return new Promise(resolve=>{
+  actions.push({action,range:radius,resolve});
+  if(actions.length===1) drain();
+ });
+}
+
+async function drain(){
+ while(actions.length){
+  const {action,range,resolve}=actions[0];
+  resolve(await send(action,range));
+  actions.shift();
+  if(!actions.length && range!==radius) sync();
+ }
+}
+
+async function send(action,range) {
+ const controller=new AbortController();
+ if(!action) reading=controller;
+ const timeout=setTimeout(()=>controller.abort(),8000);
+ const {signal}=controller;
  try {
-  const res=await fetch('/api/'+id+'?radius='+radius, action?
-   {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}:{cache:'no-store'});
+  const res=await fetch('/api/'+id+'?radius='+range, action?
+   {signal,method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)}:{signal,cache:'no-store'});
   if(!res.ok) throw Error(await res.text());
   const next=await res.json();
-  if(ticket!==request) return false;
+  if(signal.aborted) throw Error();
+  if(range!==radius) return !!action;
   if(JSON.stringify(next)!==JSON.stringify(view) || $('#range').dataset.r!==String(radius)) {
    if(view && next.hearts.length>view.hearts.length) notify('Nuova nota per '+next.song.title+' ♪');
    view=next;
@@ -77,14 +106,15 @@ async function sync(action) {
   $('#subtitle').textContent='';
   return true;
  } catch(e) {
-  if(ticket!==request) return false;
-  const msg=e instanceof TypeError?'Server locale non raggiungibile. Riprovo…':e.message;
+  if(!action && reading!==controller) return false;
+  const msg=signal.aborted?'Tempo di attesa scaduto. Riprovo…':e instanceof TypeError?'Server locale non raggiungibile. Riprovo…':e.message;
   $('#subtitle').textContent=msg;
   if(action) (document.querySelector('dialog[open] .error')||$('#subtitle')).textContent=msg;
   if(action && !document.querySelector('dialog[open]')) notify(msg);
   return false;
  } finally {
-  if(action) busy=false;
+  clearTimeout(timeout);
+  if(reading===controller) reading=null;
  }
 }
 
@@ -153,7 +183,8 @@ document.querySelectorAll('dialog').forEach(d=>{
  d.onclose=()=>d.querySelector('.error').textContent='';
 });
 $('.ranges').onclick=e=>{
- if(!e.target.dataset.radius || busy) return;
+ if(!e.target.dataset.radius) return;
+ cancelRead();
  radius=Number(e.target.dataset.radius);
  document.querySelectorAll('[data-radius]').forEach(b=>b.setAttribute('aria-pressed',Number(b.dataset.radius)===radius));
  sync();
