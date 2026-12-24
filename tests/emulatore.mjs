@@ -228,6 +228,32 @@ async function check(server){
    await until('chat aperta',()=>!!find('Eccomi')&&!!find(friend.name));
    screenshot('chat');
    await tap(t.back);
+  });
+  await step('segnalazione con blocco, poi sblocco dal profilo',async()=>{
+   const song={title:'Dreams',artist:'Fleetwood Mac'};
+   assert.equal(await stranger.send(song),204);
+   await tap('Dreams');
+   await tap(t.more);
+   screenshot('opzioni');
+   await tap(t.report);
+   await tap(t.report_spam);
+   await until('conferma della segnalazione',()=>!!find(t.report_confirm));
+   screenshot('segnalazione');
+   await tap('button1'); // Android scrive in maiuscolo i pulsanti delle finestre.
+   await until('persona nascosta',()=>!!find(t.nearby)&&!find('Dreams'));
+   assert.deepEqual((await stranger.nearby()).data.people.filter(p=>p.title===one.title),[]);
+   await tap(t.profile);
+   await tap(t.blocked);
+   await until('persona bloccata',()=>!!find('Was playing Dreams, Fleetwood Mac'));
+   screenshot('bloccate');
+   await tap(t.unblock);
+   await until('conferma dello sblocco',()=>!!find(t.unblock_title));
+   await tap('button1');
+   await until('elenco dei blocchi vuoto',()=>!!find(t.blocked_none));
+   await tap(t.back);
+   shell('input','keyevent','BACK');
+   assert.equal(await stranger.send(song),204);
+   await until('persona di nuovo visibile',()=>!!find('Dreams'));
    await Promise.all([friend,stranger,far].map(p=>p.send(null)));
    await shows(one);
   });

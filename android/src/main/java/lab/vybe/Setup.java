@@ -140,6 +140,8 @@ public class Setup extends Activity {
                 else start();
             });
             button(R.string.edit, false).setOnClickListener(v -> edit(true));
+            button(R.string.blocked, false).setOnClickListener(
+                    v -> startActivity(new Intent(this, Blocked.class)));
         } else {
             toggle = null;
             profile(enrolled);

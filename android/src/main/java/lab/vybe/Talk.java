@@ -13,6 +13,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -23,6 +24,8 @@ import java.util.List;
 /** One person: their song, the first note and, once answered, the chat. */
 public class Talk extends Activity {
     static final String PERSON = "person";
+    // Same order as the labels in chooseReason.
+    private static final String[] REASONS = {"harassment", "spam", "minor", "other"};
 
     private long id;
     private ScrollView scroll;
@@ -46,11 +49,9 @@ public class Talk extends Activity {
         bar.addView(icon(R.drawable.back, R.string.back, Look.DARK, this::finish), dp(48), dp(48));
         header = Look.row(this);
         bar.addView(header, new LinearLayout.LayoutParams(0, -2, 1));
-        Button block = Look.button(this, R.string.block, false);
-        block.setTextColor(Look.SOFT);
-        block.setBackground(Look.pressable(this, Look.DARK, 24));
-        block.setOnClickListener(v -> confirmBlock());
-        bar.addView(block);
+        ImageButton more = icon(R.drawable.more, R.string.more, Look.DARK, () -> {});
+        more.setOnClickListener(this::menu);
+        bar.addView(more, dp(48), dp(48));
         root.addView(bar);
 
         scroll = new ScrollView(this);
@@ -204,6 +205,36 @@ public class Talk extends Activity {
             if (code == 204) input.setText("");
             else explain(code);
         });
+    }
+
+    private void menu(View anchor) {
+        PopupMenu menu = new PopupMenu(this, anchor);
+        menu.getMenu().add(R.string.report).setOnMenuItemClickListener(item -> {
+            chooseReason();
+            return true;
+        });
+        menu.getMenu().add(R.string.block).setOnMenuItemClickListener(item -> {
+            confirmBlock();
+            return true;
+        });
+        menu.show();
+    }
+
+    private void chooseReason() {
+        String[] labels = {getString(R.string.report_harassment), getString(R.string.report_spam),
+                getString(R.string.report_minor), getString(R.string.report_other)};
+        new AlertDialog.Builder(this).setTitle(R.string.report_title)
+                .setItems(labels, (d, which) -> confirmReport(REASONS[which]))
+                .setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void confirmReport(String reason) {
+        new AlertDialog.Builder(this).setTitle(R.string.report_confirm).setMessage(R.string.report_info)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.report, (d, w) -> Around.report(id, reason, code -> {
+                    if (code == 204) Toast.makeText(this, R.string.report_sent, Toast.LENGTH_LONG).show();
+                    leave(code);
+                })).show();
     }
 
     private void confirmBlock() {

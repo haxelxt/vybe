@@ -103,7 +103,19 @@ pub struct Bond {
     // Both have written: the chat is open and nicknames are visible.
     open: bool,
     ignored: bool,
-    blocked: bool,
+    // Who wrote a note still without an answer. Survives their own block, so
+    // that blocking and unblocking does not allow a second note.
+    waiting: Option<u64>,
+    // At most one per side: each person can only lift their own.
+    blocks: Vec<Block>,
+}
+
+// Only what the blocker could already see, to recognise the person later.
+struct Block {
+    by: u64,
+    avatar: u8,
+    name: Option<String>,
+    song: Option<Song>,
 }
 
 fn pair(a: u64, b: u64) -> (u64, u64) {
@@ -116,6 +128,7 @@ struct Around {
     visible: bool,
     people: Vec<Person>,
     chats: Vec<Chat>,
+    blocked: Vec<Blocked>,
 }
 
 #[derive(Serialize)]
@@ -135,6 +148,14 @@ struct Chat {
     name: Option<String>,
     total: u64,
     messages: Vec<Message>,
+}
+
+#[derive(Serialize)]
+struct Blocked {
+    person: u64,
+    avatar: u8,
+    name: Option<String>,
+    song: Option<Song>,
 }
 
 #[derive(Serialize)]
@@ -168,7 +189,7 @@ impl Table {
             .filter(|p| {
                 self.bonds
                     .get(&pair(me, p.person))
-                    .is_none_or(|b| !b.blocked)
+                    .is_none_or(|b| b.blocks.is_empty())
             })
             .filter_map(|p| {
                 let (person, listen) = (p.person, p.listen);
@@ -196,7 +217,7 @@ impl Table {
             .filter_map(|p| {
                 let bond = self.bonds.get(&pair(me, p.person))?;
                 let (author, _) = bond.messages.back()?;
-                if bond.blocked || (bond.ignored && *author != me) {
+                if !bond.blocks.is_empty() || (bond.ignored && *author != me) {
                     return None;
                 }
                 Some(Chat {
@@ -220,6 +241,24 @@ impl Table {
         chats
     }
 
+    fn blocked(&self, me: u64) -> Vec<Blocked> {
+        let mut blocked: Vec<_> = self
+            .bonds
+            .iter()
+            .filter_map(|((a, b), bond)| {
+                let block = bond.blocks.iter().find(|block| block.by == me)?;
+                Some(Blocked {
+                    person: if *a == me { *b } else { *a },
+                    avatar: block.avatar,
+                    name: block.name.clone(),
+                    song: block.song.clone(),
+                })
+            })
+            .collect();
+        blocked.sort_by_key(|b| b.person);
+        blocked
+    }
+
     fn around(
         &mut self,
         id: &Device,
@@ -238,6 +277,7 @@ impl Table {
             visible: people.is_some(),
             people: people.unwrap_or_default(),
             chats: self.chats(me),
+            blocked: self.blocked(me),
         })
     }
 
@@ -253,7 +293,7 @@ impl Table {
         let known = self
             .bonds
             .get(&pair(me, to))
-            .is_some_and(|b| !b.blocked && !b.messages.is_empty());
+            .is_some_and(|b| b.blocks.is_empty() && !b.messages.is_empty());
         if !known
             && !self
                 .people(id, now)
@@ -262,10 +302,11 @@ impl Table {
             return Err(StatusCode::NOT_FOUND);
         }
         let bond = self.bonds.entry(pair(me, to)).or_default();
-        if !bond.open && bond.messages.iter().any(|(author, _)| *author == me) {
+        if bond.waiting == Some(me) {
             return Err(StatusCode::CONFLICT);
         }
         bond.open |= !bond.messages.is_empty();
+        bond.waiting = (!bond.open).then_some(me);
         bond.ignored = false;
         bond.total += 1;
         bond.messages.push_back((me, text));
@@ -291,16 +332,105 @@ impl Table {
         Ok(())
     }
 
-    fn block(&mut self, id: &Device, other: u64) -> Result<(), StatusCode> {
+    fn block(&mut self, id: &Device, other: u64, now: Instant) -> Result<(), StatusCode> {
         let me = self.person(id)?;
-        if other == me || !self.devices.values().any(|p| p.person == other) {
-            return Err(StatusCode::NOT_FOUND);
+        let (avatar, name) = self
+            .devices
+            .values()
+            .find(|p| p.person == other && other != me)
+            .map(|p| (p.update.avatar, p.update.name.clone()))
+            .ok_or(StatusCode::NOT_FOUND)?;
+        let song = self
+            .people(id, now)
+            .into_iter()
+            .flatten()
+            .find(|p| p.person == other)
+            .map(|p| Song {
+                title: p.title,
+                artist: p.artist,
+            });
+        let bond = self.bonds.entry(pair(me, other)).or_default();
+        if bond.blocks.iter().any(|block| block.by == me) {
+            return Ok(());
         }
-        *self.bonds.entry(pair(me, other)).or_default() = Bond {
-            blocked: true,
+        let block = Block {
+            by: me,
+            avatar,
+            name: bond.open.then_some(name),
+            song,
+        };
+        let mut blocks = std::mem::take(&mut bond.blocks);
+        blocks.push(block);
+        *bond = Bond {
+            waiting: bond.waiting.filter(|author| *author == me),
+            blocks,
             ..Bond::default()
         };
         Ok(())
+    }
+
+    // The deleted conversation does not come back.
+    fn unblock(&mut self, id: &Device, other: u64) -> Result<(), StatusCode> {
+        let me = self.person(id)?;
+        let key = pair(me, other);
+        let bond = self.bonds.get_mut(&key).ok_or(StatusCode::NOT_FOUND)?;
+        let mine = bond
+            .blocks
+            .iter()
+            .position(|block| block.by == me)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        bond.blocks.remove(mine);
+        if bond.blocks.is_empty() && bond.waiting.is_none() {
+            self.bonds.remove(&key);
+        }
+        Ok(())
+    }
+
+    // Blocks the person and returns the line for whoever runs the server.
+    fn report(
+        &mut self,
+        id: &Device,
+        other: u64,
+        reason: Reason,
+        now: Instant,
+    ) -> Result<String, StatusCode> {
+        let me = self.person(id)?;
+        // Read before the block deletes the conversation.
+        let last = self.bonds.get(&pair(me, other)).and_then(|bond| {
+            let (_, text) = bond.messages.iter().rfind(|(author, _)| *author == other)?;
+            Some(text.clone())
+        });
+        self.block(id, other, now)?;
+        let name = self
+            .devices
+            .values()
+            .find(|p| p.person == other)
+            .map_or("", |p| &p.update.name);
+        let last = last.map_or("nessuno".into(), |text| format!("{text:?}"));
+        Ok(format!(
+            "SEGNALAZIONE  {}  |  persona {other} {name:?}  |  da persona {me}  |  ultimo messaggio: {last}",
+            reason.label()
+        ))
+    }
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Reason {
+    Harassment,
+    Spam,
+    Minor,
+    Other,
+}
+
+impl Reason {
+    fn label(self) -> &'static str {
+        match self {
+            Reason::Harassment => "molestie o minacce",
+            Reason::Spam => "spam o truffa",
+            Reason::Minor => "sembra minorenne",
+            Reason::Other => "altro",
+        }
     }
 }
 
@@ -314,6 +444,12 @@ struct Look {
 #[serde(deny_unknown_fields)]
 struct Note {
     text: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Report {
+    reason: Reason,
 }
 
 async fn around(
@@ -361,7 +497,32 @@ async fn block(
     headers: HeaderMap,
 ) -> Result<StatusCode, StatusCode> {
     let id = device(&headers)?;
-    devices.lock().unwrap().block(&id, person)?;
+    devices.lock().unwrap().block(&id, person, Instant::now())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unblock(
+    State(devices): State<Devices>,
+    Path(person): Path<u64>,
+    headers: HeaderMap,
+) -> Result<StatusCode, StatusCode> {
+    let id = device(&headers)?;
+    devices.lock().unwrap().unblock(&id, person)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn report(
+    State(devices): State<Devices>,
+    Path(person): Path<u64>,
+    headers: HeaderMap,
+    Json(report): Json<Report>,
+) -> Result<StatusCode, StatusCode> {
+    let id = device(&headers)?;
+    let line = devices
+        .lock()
+        .unwrap()
+        .report(&id, person, report.reason, Instant::now())?;
+    println!("{line}");
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -371,6 +532,8 @@ pub fn routes(devices: Devices) -> Router {
         .route("/api/people/{person}/note", post(note))
         .route("/api/people/{person}/ignore", post(ignore))
         .route("/api/people/{person}/block", post(block))
+        .route("/api/people/{person}/unblock", post(unblock))
+        .route("/api/people/{person}/report", post(report))
         .with_state(devices)
 }
 
@@ -518,14 +681,88 @@ mod tests {
         assert_eq!(table.write(&a, 1, "Io".into(), now), missing);
         table.around(&b, Some(HERE), now).unwrap();
         table.write(&a, 2, "Ciao".into(), now).unwrap();
-        table.block(&b, 1).unwrap();
+        table.block(&b, 1, now).unwrap();
         for person in [1, 2] {
             assert!(seen(&mut table, person, now).is_empty());
             assert!(table.chats(person.into()).is_empty());
         }
         assert_eq!(table.write(&a, 2, "Ehi".into(), now), missing);
-        assert_eq!(table.block(&a, 1), missing);
-        assert_eq!(table.block(&a, 99), missing);
+        assert_eq!(table.block(&a, 1, now), missing);
+        assert_eq!(table.block(&a, 99, now), missing);
+    }
+
+    #[test]
+    fn only_the_blocker_unblocks() {
+        let now = Instant::now();
+        let mut table = crowd(&[("One", "A"), ("Two", "B")], now);
+        let (a, b) = ([1; 32], [2; 32]);
+        table.block(&a, 2, now).unwrap();
+        table.block(&a, 2, now).unwrap();
+        let blocked = table.blocked(1);
+        assert_eq!(blocked.len(), 1);
+        assert_eq!((blocked[0].person, blocked[0].avatar), (2, 1));
+        assert!(blocked[0].name.is_none());
+        assert_eq!(blocked[0].song.as_ref().unwrap().title, "Two");
+        // The other side is not told, and cannot lift it.
+        assert!(table.blocked(2).is_empty());
+        assert_eq!(table.unblock(&b, 1), Err(StatusCode::NOT_FOUND));
+        // With both blocks in place, one is not enough.
+        table.block(&b, 1, now).unwrap();
+        table.unblock(&a, 2).unwrap();
+        assert!(seen(&mut table, 1, now).is_empty());
+        table.unblock(&b, 1).unwrap();
+        assert_eq!(seen(&mut table, 1, now).len(), 1);
+        assert!(table.bonds.is_empty());
+    }
+
+    #[test]
+    fn unblocking_does_not_allow_a_second_note() {
+        let now = Instant::now();
+        let mut table = crowd(&[("One", "A"), ("Two", "B")], now);
+        let (a, b) = ([1; 32], [2; 32]);
+        table.write(&a, 2, "Ciao".into(), now).unwrap();
+        table.ignore(&b, 1).unwrap();
+        table.block(&a, 2, now).unwrap();
+        table.unblock(&a, 2).unwrap();
+        assert_eq!(
+            table.write(&a, 2, "Ehi".into(), now),
+            Err(StatusCode::CONFLICT)
+        );
+        // The other person can still start over, and be answered.
+        table.write(&b, 1, "Ciao".into(), now).unwrap();
+        assert!(table.chats(1)[0].name.is_none());
+        table.write(&a, 2, "Eccomi".into(), now).unwrap();
+        assert!(table.chats(1)[0].name.is_some());
+        // Whoever unblocks the author of a note lets them write again.
+        let mut table = crowd(&[("One", "A"), ("Two", "B")], now);
+        table.write(&a, 2, "Ciao".into(), now).unwrap();
+        table.block(&b, 1, now).unwrap();
+        table.unblock(&b, 1).unwrap();
+        table.write(&a, 2, "Ehi".into(), now).unwrap();
+    }
+
+    #[test]
+    fn report_blocks_and_quotes_only_the_reported() {
+        let now = Instant::now();
+        let mut table = crowd(&[("One", "A"), ("Two", "B")], now);
+        let (a, b) = ([1; 32], [2; 32]);
+        table.write(&a, 2, "Ciao".into(), now).unwrap();
+        table.write(&b, 1, "Offesa".into(), now).unwrap();
+        table.write(&a, 2, "Privato".into(), now).unwrap();
+        let line = table.report(&a, 2, Reason::Harassment, now).unwrap();
+        for part in [
+            "molestie",
+            "persona 2 \"Echo\"",
+            "da persona 1",
+            "\"Offesa\"",
+        ] {
+            assert!(line.contains(part), "{line}");
+        }
+        assert!(!line.contains("Privato"));
+        assert!(table.chats(1).is_empty() && seen(&mut table, 2, now).is_empty());
+        assert_eq!(table.blocked(1)[0].name.as_deref(), Some("Echo"));
+        assert!(table.report(&a, 1, Reason::Spam, now).is_err());
+        assert!(table.report(&a, 99, Reason::Spam, now).is_err());
     }
 
     #[test]

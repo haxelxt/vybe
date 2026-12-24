@@ -19,6 +19,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.IntConsumer;
 
 /** People in range and the notes exchanged with them. Fast while a screen is watching,
@@ -34,6 +35,9 @@ final class Around {
         boolean unread() { return Notices.unread(app, this); }
     }
 
+    /** Nickname and song are null when they were not visible at the time of the block. */
+    record Blocked(long id, int avatar, String name, String title, String artist) {}
+
     enum State { LOADING, READY, FAILED }
 
     static final int NOTE_LIMIT = 280;
@@ -46,6 +50,7 @@ final class Around {
     private static boolean visible;
     private static List<Person> people = List.of();
     private static List<Chat> chats = List.of();
+    private static List<Blocked> blocked = List.of();
     private static Context app;
     private static Runnable observer;
     private static boolean quiet;
@@ -65,6 +70,7 @@ final class Around {
     static boolean visible() { return visible; }
     static List<Person> people() { return people; }
     static List<Chat> chats() { return chats; }
+    static List<Blocked> blocked() { return blocked; }
 
     static Person person(long id) {
         for (Person person : people) if (person.id() == id) return person;
@@ -198,8 +204,19 @@ final class Around {
                         item.isNull("name") ? null : item.getString("name"),
                         item.getLong("total"), messages));
             }
+            List<Blocked> nextBlocked = new ArrayList<>();
+            list = data.getJSONArray("blocked");
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.getJSONObject(i);
+                JSONObject song = item.optJSONObject("song");
+                nextBlocked.add(new Blocked(item.getLong("person"), item.getInt("avatar"),
+                        item.isNull("name") ? null : item.getString("name"),
+                        song == null ? null : song.getString("title"),
+                        song == null ? null : song.getString("artist")));
+            }
             people = nextPeople;
             chats = nextChats;
+            blocked = nextBlocked;
             visible = data.getBoolean("visible");
             state = State.READY;
             Notices.prune(app, chats);
@@ -209,19 +226,25 @@ final class Around {
     }
 
     static void write(long person, String text, IntConsumer done) {
-        act(person, "note", text, done);
+        act(person, "note", Map.of("text", text), done);
     }
 
-    static void ignore(long person, IntConsumer done) { act(person, "ignore", null, done); }
-    static void block(long person, IntConsumer done) { act(person, "block", null, done); }
+    static void ignore(long person, IntConsumer done) { act(person, "ignore", Map.of(), done); }
+    static void block(long person, IntConsumer done) { act(person, "block", Map.of(), done); }
+    static void unblock(long person, IntConsumer done) { act(person, "unblock", Map.of(), done); }
+
+    /** Also blocks the person. */
+    static void report(long person, String reason, IntConsumer done) {
+        act(person, "report", Map.of("reason", reason), done);
+    }
 
     // Reports the HTTP status, or 0 when the server cannot be reached.
-    private static void act(long person, String action, String text, IntConsumer done) {
+    private static void act(long person, String action, Map<String, String> body, IntConsumer done) {
         Device.NETWORK.execute(() -> {
             int code = 0;
             try {
                 code = Device.call("POST", "/api/people/" + person + "/" + action,
-                        text == null ? null : new JSONObject().put("text", text)).code();
+                        body.isEmpty() ? null : new JSONObject(body)).code();
             } catch (Exception unavailable) {
                 // The caller explains it.
             }

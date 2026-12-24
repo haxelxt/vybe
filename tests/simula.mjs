@@ -50,7 +50,8 @@ export const phone=(url,number)=>({
   return {status:response.status,data:response.status===200?await response.json():null};
  },
  nearby(place=null){return this.post('/api/me/nearby',{place})},
- write(person,text){return this.post(`/api/people/${person}/note`,{text})}
+ write(person,text){return this.post(`/api/people/${person}/note`,{text})},
+ act(person,action,body={}){return this.post(`/api/people/${person}/${action}`,body)}
 });
 
 const live=async url=>(await fetch(url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
@@ -102,6 +103,19 @@ async function check(){
    const [chat]=(await a.nearby()).data.chats;
    assert.equal(chat.name,c.name);
    assert.deepEqual(chat.messages.map(m=>m.text),['Ciao','Eccomi']);
+  });
+  await step('la segnalazione blocca, solo chi ha bloccato può sbloccare',async()=>{
+   const [{person}]=(await a.nearby()).data.chats,[{person:other}]=(await c.nearby()).data.chats;
+   assert.equal((await a.act(person,'report',{reason:'boh'})).status,400);
+   assert.equal((await a.act(person,'report',{reason:'spam'})).status,204);
+   const {data}=await a.nearby();
+   assert.deepEqual([data.people,data.chats],[[],[]]);
+   assert.deepEqual(data.blocked,[{person,avatar:c.avatar,name:c.name,song:songs[0]}]);
+   assert.deepEqual((await c.nearby()).data.blocked,[]);
+   assert.equal((await c.act(other,'unblock')).status,404);
+   assert.equal((await a.act(person,'unblock')).status,204);
+   const after=(await a.nearby()).data;
+   assert.deepEqual([after.people.length,after.chats,after.blocked],[1,[],[]]);
   });
   await step('dati non validi rifiutati senza cambiare l’elenco',async()=>{
    const before=await live(server.url);
