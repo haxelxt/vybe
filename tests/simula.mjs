@@ -7,9 +7,14 @@ import {once} from 'node:events';
 import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
 
 const HEARTBEAT=45000; // Come in Bridge.java.
+const NEARBY=3000; // Come in Around.java.
+// Dove tests/emulatore.mjs mette i suoi telefoni.
+export const here={lat:45.4642,lon:9.19};
+export const north=meters=>({...here,lat:here.lat+meters/111195});
 const names=['Ada','Leo','Nova','Echo','Mina','Teo'];
 const songs=[['Midnight City','M83'],['Intro','The xx'],['Teardrop','Massive Attack'],['Around the World','Daft Punk'],
  ['La cura','Franco Battiato'],['Paranoid Android','Radiohead'],['Centro di gravità permanente','Franco Battiato'],
@@ -28,7 +33,7 @@ async function startServer(dir,port){
 }
 
 // Una credenziale stabile per telefono, chiaramente finta.
-const phone=(url,number)=>({
+export const phone=(url,number)=>({
  name:names[number%names.length],avatar:number%4,
  key:createHash('sha256').update('vybe-telefono-finto-'+number).digest('hex'),
  async send(song,{key=this.key,...changes}={}){
@@ -37,7 +42,15 @@ const phone=(url,number)=>({
    body:JSON.stringify({name:this.name,avatar:this.avatar,adult:true,sharing:!!song,song,...changes}),
    signal:AbortSignal.timeout(2500)});
   return response.status;
- }
+ },
+ async post(path,body){
+  const response=await fetch(url+path,{method:'POST',
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+this.key},
+   body:JSON.stringify(body),signal:AbortSignal.timeout(2500)});
+  return {status:response.status,data:response.status===200?await response.json():null};
+ },
+ nearby(place=null){return this.post('/api/me/nearby',{place})},
+ write(person,text){return this.post(`/api/people/${person}/note`,{text})}
 });
 
 const live=async url=>(await fetch(url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
@@ -66,6 +79,29 @@ async function check(){
    assert.deepEqual(await titles(),[songs[4].title,songs[2].title]);
    assert.equal(await b.send(songs[1]),204);
    assert.equal((await titles())[0],songs[1].title);
+  });
+  await step('entro 100 metri si vedono tutti, i più affini in cima',async()=>{
+   await a.send({title:'Wait',artist:'M83'});
+   await b.send(songs[4]);
+   await c.send(songs[0]);
+   await a.nearby(here);
+   await b.nearby(north(20));
+   await c.nearby(north(90));
+   const {data}=await a.nearby(here);
+   assert.deepEqual(data.people.map(p=>[p.title,p.match]),[[songs[0].title,'artist'],[songs[4].title,'recent']]);
+   await b.nearby(north(150));
+   assert.deepEqual((await a.nearby()).data.people.map(p=>p.title),[songs[0].title]);
+  });
+  await step('una nota, la risposta apre la chat e mostra i nomi',async()=>{
+   const [{person}]=(await a.nearby()).data.people;
+   assert.equal((await a.write(person,'Ciao')).status,204);
+   assert.equal((await a.write(person,'Ehi')).status,409);
+   const [note]=(await c.nearby()).data.chats;
+   assert.equal(note.name,null);
+   assert.equal((await c.write(note.person,'Eccomi')).status,204);
+   const [chat]=(await a.nearby()).data.chats;
+   assert.equal(chat.name,c.name);
+   assert.deepEqual(chat.messages.map(m=>m.text),['Ciao','Eccomi']);
   });
   await step('dati non validi rifiutati senza cambiare l’elenco',async()=>{
    const before=await live(server.url);
@@ -113,7 +149,21 @@ async function demo(seconds){
   const result=await p.send(song).catch(()=>'server non raggiungibile');
   if(!end.signal.aborted)console.log(`${p.name.padEnd(5)} ${song?`▶ ${song.title} – ${song.artist}`:'⏸ pausa'}${result===204?'':`  (errore: ${result})`}`);
  };
- await Promise.all(phones.map(async(p,n)=>{
+ // Tutti entro 100 metri tranne l'ultimo. Rispondono alle note e nelle chat.
+ const replies=['Che bella scelta!','La ascolto da giorni','Consigliami qualcosa di simile','Dal vivo è ancora meglio'];
+ const stay=async(p,n)=>{
+  try{
+   for(;;await pause(NEARBY)){
+    const {data}=await p.nearby(north(n===names.length-1?300:n*15)).catch(()=>({}));
+    for(const chat of data?.chats||[]){
+     if(chat.messages.at(-1).mine)continue;
+     await pause(2500);
+     await p.write(chat.person,replies[chat.total%replies.length]).catch(()=>{});
+    }
+   }
+  }catch(error){if(!end.signal.aborted)throw error}
+ };
+ await Promise.all(phones.flatMap((p,n)=>[stay(p,n),(async()=>{
   try{
    await pause(n*1500);
    for(let song;;){
@@ -124,14 +174,16 @@ async function demo(seconds){
     await pause(left);
    }
   }catch(error){if(!end.signal.aborted)throw error}
- }));
+ })()]));
  // Non lasciare brani finti su un server che resta acceso.
  if(server)await server.stop();
  else await Promise.allSettled(phones.map(p=>p.send(null)));
  console.log('Simulazione terminata');
 }
 
-const option=process.argv[2];
-if(option==='--prova')await check();
-else if(option===undefined||Number(option)>0)await demo(Number(option));
-else{console.error('Uso: node tests/simula.mjs [secondi | --prova]');process.exitCode=1}
+if(process.argv[1]===fileURLToPath(import.meta.url)){
+ const option=process.argv[2];
+ if(option==='--prova')await check();
+ else if(option===undefined||Number(option)>0)await demo(Number(option));
+ else{console.error('Uso: node tests/simula.mjs [secondi | --prova]');process.exitCode=1}
+}

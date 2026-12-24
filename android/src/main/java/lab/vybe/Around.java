@@ -1,0 +1,220 @@
+package lab.vybe;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.pm.PackageManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.IntConsumer;
+
+/** People in range and the notes exchanged with them. Runs only while a screen is watching. */
+final class Around {
+    enum Match { NONE, RECENT, ARTIST, SONG }
+
+    record Person(long id, int avatar, String title, String artist, Match match) {}
+    record Message(boolean mine, String text) {}
+    record Chat(long id, int avatar, String name, long total, List<Message> messages) {
+        boolean open() { return name != null; }
+        Message last() { return messages.get(messages.size() - 1); }
+        boolean unread() { return !last().mine() && total > seen.getOrDefault(id, 0L); }
+    }
+
+    enum State { LOADING, READY, FAILED }
+
+    static final int NOTE_LIMIT = 280;
+    private static final int EVERY = 3000;
+    private static final float PRECISE = 100;
+    private static final long FRESH = 2 * 60 * 1_000_000_000L, SETTLED = 10 * 1_000_000_000L;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final Map<Long, Long> seen = new HashMap<>();
+
+    private static State state = State.LOADING;
+    private static boolean visible;
+    private static List<Person> people = List.of();
+    private static List<Chat> chats = List.of();
+    private static Context app;
+    private static Runnable observer;
+    private static Location fix;
+    private static int round;
+    private static final Runnable poll = Around::refresh;
+
+    // Every method is spelled out: before Android 11 they have no default implementation.
+    private static final LocationListener listener = new LocationListener() {
+        @Override public void onLocationChanged(Location location) { accept(location); }
+        @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+        @Override public void onProviderEnabled(String provider) {}
+        @Override public void onProviderDisabled(String provider) {}
+    };
+
+    static State state() { return state; }
+    static boolean visible() { return visible; }
+    static List<Person> people() { return people; }
+    static List<Chat> chats() { return chats; }
+
+    static Person person(long id) {
+        for (Person person : people) if (person.id() == id) return person;
+        return null;
+    }
+
+    static Chat chat(long id) {
+        for (Chat chat : chats) if (chat.id() == id) return chat;
+        return null;
+    }
+
+    static void markSeen(Chat chat) { seen.put(chat.id(), chat.total()); }
+
+    static boolean mayLocate(Context context) {
+        return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    static boolean locationOn(Context context) {
+        LocationManager manager = context.getSystemService(LocationManager.class);
+        return manager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+                || manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
+    }
+
+    static void watch(Context context, Runnable changed) {
+        app = context.getApplicationContext();
+        observer = changed;
+        locate();
+        refresh();
+    }
+
+    static void stop() {
+        observer = null;
+        round++;
+        MAIN.removeCallbacks(poll);
+        app.getSystemService(LocationManager.class).removeUpdates(listener);
+    }
+
+    @SuppressLint("MissingPermission")
+    private static void locate() {
+        if (!mayLocate(app)) return;
+        LocationManager manager = app.getSystemService(LocationManager.class);
+        for (String provider : manager.getProviders(true)) {
+            if (provider.equals(LocationManager.PASSIVE_PROVIDER)) continue;
+            Location last = manager.getLastKnownLocation(provider);
+            if (last != null) accept(last);
+            manager.requestLocationUpdates(provider, EVERY, 0, listener, Looper.getMainLooper());
+        }
+    }
+
+    private static long age(Location location) {
+        return SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos();
+    }
+
+    // A range of 100 metres makes sense only with a fix at least that precise.
+    private static void accept(Location next) {
+        if (!next.hasAccuracy() || next.getAccuracy() > PRECISE || age(next) > FRESH) return;
+        if (fix == null || age(fix) > SETTLED || next.getAccuracy() <= fix.getAccuracy()) fix = next;
+    }
+
+    static void refresh() {
+        if (observer == null) return;
+        MAIN.removeCallbacks(poll);
+        int current = ++round;
+        Location here = fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
+        Device.NETWORK.execute(() -> {
+            Device.Reply reply = null;
+            JSONObject body = null;
+            try {
+                reply = Device.call("POST", "/api/me/nearby", new JSONObject().put("place",
+                        here == null ? JSONObject.NULL : new JSONObject()
+                                .put("lat", here.getLatitude()).put("lon", here.getLongitude())));
+                if (reply.code() == 200) body = new JSONObject(reply.body());
+            } catch (Exception unavailable) {
+                // Shown as a failure below, then retried.
+            }
+            int code = reply == null ? 0 : reply.code();
+            JSONObject data = body;
+            MAIN.post(() -> {
+                if (round != current || observer == null) return;
+                receive(code, data);
+                observer.run();
+                MAIN.postDelayed(poll, EVERY);
+            });
+        });
+    }
+
+    private static void receive(int code, JSONObject data) {
+        // A restarted server does not know this phone yet: introduce it again.
+        if (code == 404) {
+            state = State.LOADING;
+            Bridge.configure(app);
+            return;
+        }
+        try {
+            if (data == null) throw new JSONException("No data");
+            List<Person> nextPeople = new ArrayList<>();
+            JSONArray list = data.getJSONArray("people");
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.getJSONObject(i);
+                nextPeople.add(new Person(item.getLong("person"), item.getInt("avatar"),
+                        item.getString("title"), item.getString("artist"),
+                        Match.valueOf(item.getString("match").toUpperCase(Locale.ROOT))));
+            }
+            List<Chat> nextChats = new ArrayList<>();
+            list = data.getJSONArray("chats");
+            for (int i = 0; i < list.length(); i++) {
+                JSONObject item = list.getJSONObject(i);
+                List<Message> messages = new ArrayList<>();
+                JSONArray texts = item.getJSONArray("messages");
+                for (int k = 0; k < texts.length(); k++) {
+                    JSONObject text = texts.getJSONObject(k);
+                    messages.add(new Message(text.getBoolean("mine"), text.getString("text")));
+                }
+                nextChats.add(new Chat(item.getLong("person"), item.getInt("avatar"),
+                        item.isNull("name") ? null : item.getString("name"),
+                        item.getLong("total"), messages));
+            }
+            people = nextPeople;
+            chats = nextChats;
+            visible = data.getBoolean("visible");
+            state = State.READY;
+        } catch (JSONException | IllegalArgumentException invalid) {
+            state = State.FAILED;
+        }
+    }
+
+    static void write(long person, String text, IntConsumer done) {
+        act(person, "note", text, done);
+    }
+
+    static void ignore(long person, IntConsumer done) { act(person, "ignore", null, done); }
+    static void block(long person, IntConsumer done) { act(person, "block", null, done); }
+
+    // Reports the HTTP status, or 0 when the server cannot be reached.
+    private static void act(long person, String action, String text, IntConsumer done) {
+        Device.NETWORK.execute(() -> {
+            int code = 0;
+            try {
+                code = Device.call("POST", "/api/people/" + person + "/" + action,
+                        text == null ? null : new JSONObject().put("text", text)).code();
+            } catch (Exception unavailable) {
+                // The caller explains it.
+            }
+            int result = code;
+            MAIN.post(() -> {
+                done.accept(result);
+                refresh();
+            });
+        });
+    }
+}

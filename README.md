@@ -2,20 +2,26 @@
 
 [Roadmap](ROADMAP.md) · [Privacy](docs/privacy.md)
 
-VYBE vuole far incontrare persone con gli stessi gusti musicali: rileva cosa ascolti, mostra chi ascolta le stesse cose e permette di mandargli una nota. Se l'altro risponde, si apre una chat. Non è un'app di incontri.
+VYBE vuole far incontrare persone con gli stessi gusti musicali: rileva cosa ascolti, mostra chi ascolta musica vicino a te e permette di mandargli una nota. Se l'altro risponde, si apre una chat. Non è un'app di incontri.
 
-**Oggi funziona la prima parte.** L'app Android rileva il brano in riproduzione e lo invia a un server locale. Una pagina web mostra gli ascolti attivi con titolo, artista e avatar, senza pseudonimi. Affinità, note e chat non esistono ancora.
+**Oggi funziona in locale.** L'app Android rileva il brano in riproduzione e mostra chi ascolta musica entro 100 metri, con i gusti più affini in cima e tutti gli altri comunque visibili. A chiunque si può mandare una nota: se risponde, si apre la chat. Una pagina web mostra gli ascolti attivi, senza pseudonimi. Il server tiene tutto in memoria e accetta solo connessioni dallo stesso computer.
 
-<img src="docs/ascolti-it.png" alt="La pagina In ascolto con due brani, ciascuno con copertina disegnata, titolo, artista e avatar" width="260">
+<p>
+<img src="docs/vicini.png" alt="Schermata Intorno a te: in alto la scheda grande di chi ascolta lo stesso artista, sotto un altro ascoltatore, in fondo il proprio brano" width="240">
+<img src="docs/chat.png" alt="Chat aperta dopo la risposta a una nota, con pseudonimo, brano e due messaggi" width="240">
+<img src="docs/ascolti-it.png" alt="La pagina web In ascolto con due brani, ciascuno con copertina disegnata, titolo, artista e avatar" width="240">
+</p>
+
+Da sinistra: **Intorno a te** e la chat nell'app Android, qui in inglese, e la pagina web **In ascolto**.
 
 ## Stato del progetto
 
 | Fase | Stato | Cosa c'è e cosa manca |
 |---|---|---|
 | 1. App Android e invio dei brani | Provata nell'emulatore, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
-| 2. Affinità, note e dati persistenti | Da fare | Il server tiene tutto in memoria, senza storico degli ascolti né cancellazione del profilo su richiesta |
-| 3. Schermate e notifiche delle note | Da fare | Esiste solo l'elenco anonimo degli ascolti, nel browser |
-| 4. Chat | Da fare | Mancano anche blocco e segnalazione |
+| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Raggio di 100 metri, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
+| 3. Notifiche delle note | Da fare | Le note si vedono solo aprendo VYBE |
+| 4. Chat | In parte | Chat di testo e blocco. Mancano segnalazione e sblocco |
 | 5. Prova tra amici | Da fare | Il server risponde solo in locale, senza HTTPS, inviti o limiti di frequenza |
 
 Le stanze e le note reciproche della versione precedente sono state rimosse. Restano nella cronologia fino al commit `64e2ab0`.
@@ -23,27 +29,36 @@ Le stanze e le note reciproche della versione precedente sono state rimosse. Res
 ## Come funziona
 
 ```mermaid
-flowchart LR
+flowchart TD
     subgraph phone["Telefono Android"]
         player["App musicale scelta"]
-        bridge["Bridge<br/>legge il brano"]
-        music["Music<br/>filtra e ripulisce"]
-        device["Device<br/>aggiunge la credenziale e invia"]
+        gps["Posizione precisa<br/>solo con VYBE aperta"]
+        bridge["Bridge + Music<br/>legge e filtra il brano"]
         setup["Setup<br/>profilo, app e pausa"]
+        screens["Nearby e Talk<br/>persone vicine, note e chat"]
+        around["Around<br/>aggiorna ogni 3 s"]
+        device["Device<br/>aggiunge la credenziale"]
         player -->|sessione multimediale| bridge
-        bridge <--> music
-        bridge --> device
         setup -->|preferenze| bridge
+        bridge -->|brano attuale| screens
+        gps --> around
+        around <--> screens
+        bridge --> device
+        around <--> device
     end
     subgraph computer["Computer, solo 127.0.0.1:4317"]
-        api["Server Rust/Axum"]
+        playback["playback.rs<br/>profili e ascolti"]
+        nearby["nearby.rs<br/>distanza, affinità, note e chat"]
         memory[("Memoria<br/>max 256 installazioni")]
-        page["Pagina web In ascolto"]
-        api <--> memory
-        page -->|"GET /api/live ogni 2 s"| api
+        playback <--> memory
+        nearby <--> memory
     end
-    device -->|"PUT /api/me/playback<br/>via USB, adb reverse"| api
+    device -->|"PUT /api/me/playback"| playback
+    device <-->|"POST /api/me/nearby<br/>POST /api/people/…"| nearby
+    page["Pagina web In ascolto"] -->|"GET /api/live ogni 2 s"| playback
 ```
+
+Il telefono raggiunge il server via USB, con `adb reverse`.
 
 ### Dal brano alla pagina
 
@@ -96,22 +111,91 @@ Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la po
 
 Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una credenziale di 64 cifre esadecimali. Non servono email o password. Il server conserva solo l'hash SHA-256 della credenziale e accetta ogni nuova installazione, senza inviti. Disinstallare l'app o cancellarne i dati fa perdere quell'identità.
 
-## Cosa è previsto
+## Intorno a te
 
-Questo percorso **non è ancora implementato**:
+È la schermata iniziale dell'app. Mentre è aperta, il telefono invia la posizione e chiede l'elenco ogni 3 secondi. L'ordine dipende da quello che ascolti tu:
+
+1. chi ascolta lo stesso brano, anche in versione dal vivo o rimasterizzata;
+2. chi ascolta lo stesso artista, collaborazioni comprese;
+3. chi ascolta un artista che hai ascoltato da poco (gli ultimi 30, finché il server resta acceso);
+4. tutti gli altri.
 
 ```mermaid
-flowchart LR
-    history["Artisti ascoltati<br/>negli ultimi 7 giorni"] --> match{"Abbastanza artisti<br/>in comune?"}
-    match -->|No| hidden["Nessun suggerimento"]
-    match -->|Sì| people["Persona affine<br/>nella schermata principale"]
-    people --> note["Invio di una nota"]
-    note --> alert["Notifica a chi la riceve"]
-    alert -->|Ignora| stop["Nessuna chat"]
-    alert -->|Risponde| chat["Chat di solo testo"]
+flowchart TD
+    start["Altro telefono"] --> sharing{"Condividete entrambi<br/>e ha un brano attivo?"}
+    sharing -->|No| hidden["Non compare"]
+    sharing -->|Sì| range{"Entro 100 metri, con<br/>posizioni recenti?"}
+    range -->|No| hidden
+    range -->|Sì| blocked{"Uno dei due<br/>ha bloccato l'altro?"}
+    blocked -->|Sì| hidden
+    blocked -->|No| artist{"Stesso artista<br/>del tuo brano?"}
+    artist -->|Sì| song{"Anche stesso titolo?"}
+    song -->|Sì| first["1 · Stesso brano"]
+    song -->|No| second["2 · Stesso artista"]
+    artist -->|No| recent{"Artista che hai<br/>ascoltato da poco?"}
+    recent -->|Sì| third["3 · Ascoltato da poco"]
+    recent -->|No| fourth["4 · Altri gusti,<br/>comunque visibile"]
 ```
 
-Per la prima prova la soglia sarà configurabile, con valore iniziale di un artista in comune, e nessuno condividerà la posizione. Blocco e segnalazione saranno disponibili da profili, note e chat.
+A parità di affinità viene prima l'ascolto più recente. Il genere non conta: le app musicali di solito non lo comunicano.
+
+L'elenco mostra al massimo 60 persone.
+
+- **Reciprocità.** Vedi gli altri solo mentre condividi anche tu.
+- **Posizione.** Serve quella precisa e resta valida 10 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. Chi si allontana può quindi restare in elenco fino a 10 minuti. La pausa la cancella subito.
+
+### Dalla nota alla chat
+
+```mermaid
+sequenceDiagram
+    participant A as Telefono di Ada
+    participant S as Server
+    participant L as Telefono di Leo
+    loop Ogni 3 secondi, con VYBE aperta
+        A->>S: Posizione
+        S-->>A: Persone vicine e conversazioni
+        L->>S: Posizione
+        S-->>L: Persone vicine e conversazioni
+    end
+    A->>S: Nota per l'ascoltatore vicino
+    S->>S: Controlla che sia nel raggio
+    S-->>A: 204
+    S-->>L: Al prossimo aggiornamento, nota senza pseudonimo
+    alt Leo risponde
+        L->>S: Risposta
+        S-->>A: Chat aperta, pseudonimo di Leo
+        S-->>L: Chat aperta, pseudonimo di Ada
+    else Leo ignora
+        L->>S: Ignora
+        Note over A: Vede solo "Nota inviata"
+    else Leo blocca
+        L->>S: Blocca
+        Note over A,L: Non si vedono più
+    end
+```
+
+```mermaid
+stateDiagram-v2
+    state "Nessun contatto" as Nessuno
+    state "Nota in attesa" as Attesa
+    state "Nota ignorata" as Ignorata
+    state "Chat aperta" as Chat
+    state "Bloccati" as Bloccati
+    [*] --> Nessuno
+    Nessuno --> Attesa: nota, entro 100 metri
+    Attesa --> Chat: risposta
+    Attesa --> Ignorata: chi la riceve la ignora
+    Ignorata --> Chat: chi l'ha ignorata scrive
+    Chat --> Chat: messaggi, a qualsiasi distanza
+    Nessuno --> Bloccati: blocco
+    Attesa --> Bloccati: blocco
+    Ignorata --> Bloccati: blocco
+    Chat --> Bloccati: blocco
+```
+
+- **Nota.** Una sola per persona, di 280 caratteri al massimo, finché non risponde. Chi la riceve può rispondere, ignorarla o bloccare. Chi l'ha scritta non viene avvisato se è ignorata.
+- **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
+- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione.
 
 ## Avvio del server
 
@@ -135,7 +219,7 @@ node tests/simula.mjs 60       # demo di 60 secondi
 node tests/simula.mjs --prova  # prova automatica con esito
 ```
 
-La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. La prova automatica usa un server isolato e verifica ordine, pausa, dati non validi, limite di 256 installazioni e riavvio.
+La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 100 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. La prova automatica usa un server isolato e verifica ordine, pausa, vicinanza, note, dati non validi, limite di 256 installazioni e riavvio.
 
 I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non viene eseguito. Per quello serve l'emulatore.
 
@@ -143,14 +227,17 @@ I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non
 
 ```powershell
 node tests/emulatore.mjs          # apre l'emulatore, da usare a mano
+node tests/emulatore.mjs --altro  # secondo telefono, con il primo già aperto
 node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 5 minuti
 ```
 
 Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubblica una sessione multimediale senza audio. Per farsi riconoscere usa l'identificativo di Deezer: in VYBE seleziona Deezer e non installarla su un telefono personale.
 
-La prova automatica usa l'app vera e controlla registrazione, permesso, cambio di brano in background, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento e revoca del permesso. Il permesso viene concesso via `adb`, non dalle impostazioni. Schermate e registri finiscono in `target/emulatore`.
+Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi provare note e chat. Chiudi per ultimo il primo: tiene acceso il server.
 
-Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-35`, `build-tools;34.0.0`, `emulator` e `system-images;android-35;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. Il dispositivo virtuale è in `target/avd`: `cargo clean` lo elimina e lo script lo ricrea.
+La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, cambio di brano in background, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
+
+Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-35`, `build-tools;34.0.0`, `emulator` e `system-images;android-35;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 
 ## Telefono Android
 
@@ -166,8 +253,9 @@ Servono JDK 17, SDK Android 35 con `adb` e un telefono con Android 8 o successiv
 2. Con il server avviato, inoltra la porta: `adb reverse tcp:4317 tcp:4317`. Con più telefoni ripeti il comando per ciascuno con `adb -s <seriale>`.
 3. Apri VYBE, conferma l'età, scegli pseudonimo, avatar e app musicali.
 4. Consenti l'accesso alle notifiche dalle impostazioni Android e avvia la condivisione.
+5. Si apre **Intorno a te**: consenti la posizione precisa.
 
-App supportate: Spotify, YouTube Music, Apple Music, Amazon Music, TIDAL e Deezer. Pseudonimo e avatar si cambiano da **Modifica profilo**.
+App supportate: Spotify, YouTube Music, Apple Music, Amazon Music, TIDAL e Deezer. Pseudonimo e avatar si cambiano toccando il tuo avatar, poi **Modifica profilo**.
 
 Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed esegui `adb reverse --remove tcp:4317`.
 
@@ -177,6 +265,10 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 |---|---|---|
 | `PUT /api/me/playback` | `Bearer`, 64 cifre esadecimali minuscole | Aggiorna profilo e brano del telefono |
 | `GET /api/me/playback` | La stessa | Rilegge i propri dati |
+| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine e conversazioni |
+| `POST /api/people/{id}/note` | La stessa | Scrive una nota o un messaggio: `{"text":"Ciao"}` |
+| `POST /api/people/{id}/ignore` | La stessa | Ignora la nota ricevuta |
+| `POST /api/people/{id}/block` | La stessa | Blocca la persona |
 | `GET /api/live` | Nessuna | Elenca titolo, artista e avatar degli ascolti attivi, dal più recente |
 
 Esempio di corpo per il `PUT`. Senza un brano, `song` è `null`:
@@ -199,10 +291,12 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 |---|---|
 | [src/main.rs](src/main.rs) | Avvio, controllo dell'host e intestazioni di sicurezza |
 | [src/playback.rs](src/playback.rs) | API, validazione, scadenze ed elenco degli ascolti |
+| [src/nearby.rs](src/nearby.rs) | Persone entro 100 metri, affinità, note, chat e blocco |
 | [src/web.rs](src/web.rs) | File della pagina incorporati nel server |
 | [web](web) | Pagina In ascolto, in italiano e inglese |
 | [android/src/main](android/src/main) | App Android, in italiano e inglese |
 | [android/finto](android/finto) | Lettore musicale finto per l'emulatore |
+| [web/BRICOLAGE-LICENSE.txt](web/BRICOLAGE-LICENSE.txt) | Licenza del carattere Bricolage Grotesque, usato da pagina e app |
 | [tests](tests) | Prova nel browser e nell'emulatore, telefoni simulati e confronto delle traduzioni |
 
 ## Verifiche

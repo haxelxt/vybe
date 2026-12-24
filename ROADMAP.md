@@ -14,8 +14,13 @@
 
 ## 2 · Interazione tra persone
 
-- [ ] Decidere se riprendere le note reciproche della versione precedente sopra questo nucleo.
-- [ ] Decidere come delimitare chi vede gli ascolti (stanze, inviti o altro).
+- [x] Persone in ascolto entro 100 metri, ordinate per affinità con il proprio brano.
+- [x] Nota a chiunque sia vicino. La risposta apre la chat e mostra gli pseudonimi.
+- [x] Blocco di una persona.
+- [ ] Notifica Android per note e messaggi ricevuti.
+- [ ] Segnalazione e sblocco.
+- [ ] Dati persistenti e cancellazione del profilo su richiesta.
+- [ ] Prova su telefoni reali: precisione della posizione al chiuso e consumo.
 
 ## Prima di uscire da localhost
 

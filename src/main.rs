@@ -1,3 +1,4 @@
+mod nearby;
 mod playback;
 mod web;
 
@@ -43,9 +44,11 @@ async fn local_host(
 }
 
 fn router() -> Router {
+    let devices = playback::Devices::default();
     Router::new()
         .merge(web::routes())
-        .merge(playback::routes())
+        .merge(playback::routes(devices.clone()))
+        .merge(nearby::routes(devices))
         .fallback(async || (StatusCode::NOT_FOUND, "NOT_FOUND"))
         .layer(DefaultBodyLimit::max(2048))
         .layer(axum::middleware::from_fn(local_host))

@@ -1,3 +1,4 @@
+use crate::nearby::{Bonds, Place, artists};
 use axum::{
     Json, Router,
     extract::State,
@@ -7,50 +8,63 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 // The local pilot accepts a new installation on its first authenticated PUT.
 // Only a digest of the per-installation bearer credential is retained.
-type Device = [u8; 32];
-type Devices = Arc<Mutex<Table>>;
+pub type Device = [u8; 32];
+pub type Devices = Arc<Mutex<Table>>;
 const TTL: Duration = Duration::from_secs(100);
 // Silent installations are forgotten, and the table cannot grow without bound.
 const RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
 const CAPACITY: usize = 256;
+// Artists remembered per installation, only to rank what its owner sees.
+const RECENT: usize = 30;
 
 #[derive(Default)]
-struct Table {
-    devices: HashMap<Device, Playback>,
+pub struct Table {
+    pub devices: HashMap<Device, Playback>,
+    pub bonds: Bonds,
     listens: u64,
+    people: u64,
 }
 
 impl Table {
-    fn store(&mut self, id: Device, update: Update, now: Instant) -> Result<(), StatusCode> {
+    pub fn store(&mut self, id: Device, update: Update, now: Instant) -> Result<(), StatusCode> {
+        let known = self.devices.len();
         self.devices
             .retain(|_, p| now.duration_since(p.received) < RETENTION);
+        if self.devices.len() < known {
+            let people: Vec<_> = self.devices.values().map(|p| p.person).collect();
+            self.bonds
+                .retain(|(a, b), _| people.contains(a) && people.contains(b));
+        }
         if self.devices.len() >= CAPACITY && !self.devices.contains_key(&id) {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
-        // Heartbeats for the same song keep its place in the list.
-        let same = self
-            .devices
-            .get_mut(&id)
-            .and_then(|p| (p.current(now).song == update.song).then_some(p.listen));
-        let listen = same.unwrap_or_else(|| {
-            self.listens += 1;
-            self.listens
+        let people = &mut self.people;
+        let playback = self.devices.entry(id).or_insert_with(|| {
+            *people += 1;
+            Playback::new(*people, now)
         });
-        self.devices.insert(
-            id,
-            Playback {
-                update,
-                received: now,
-                listen,
-            },
-        );
+        // Heartbeats for the same song keep its place in the list.
+        if playback.listen == 0 || playback.current(now).song != update.song {
+            self.listens += 1;
+            playback.listen = self.listens;
+        }
+        for artist in update.song.iter().flat_map(|s| artists(&s.artist)) {
+            playback.recent.retain(|known| *known != artist);
+            playback.recent.push_front(artist);
+        }
+        playback.recent.truncate(RECENT);
+        if !update.sharing {
+            playback.place = None;
+        }
+        playback.update = update;
+        playback.received = now;
         Ok(())
     }
 
@@ -85,31 +99,46 @@ struct Listen<'a> {
     avatar: u8,
 }
 
-#[derive(Deserialize, Serialize, PartialEq)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
-struct Song {
-    title: String,
-    artist: String,
+pub struct Song {
+    pub title: String,
+    pub artist: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Update {
-    name: String,
-    avatar: u8,
+pub struct Update {
+    pub name: String,
+    pub avatar: u8,
     adult: bool,
-    sharing: bool,
-    song: Option<Song>,
+    pub sharing: bool,
+    pub song: Option<Song>,
 }
 
-struct Playback {
-    update: Update,
+pub struct Playback {
+    // Handle shown to other phones: a counter, unrelated to the credential.
+    pub person: u64,
+    pub update: Update,
     received: Instant,
-    listen: u64,
+    pub listen: u64,
+    pub recent: VecDeque<String>,
+    pub place: Option<(Place, Instant)>,
 }
 
 impl Playback {
-    fn current(&mut self, now: Instant) -> &Update {
+    fn new(person: u64, now: Instant) -> Self {
+        Self {
+            person,
+            update: Update::default(),
+            received: now,
+            listen: 0,
+            recent: VecDeque::new(),
+            place: None,
+        }
+    }
+
+    pub fn current(&mut self, now: Instant) -> &Update {
         if now.duration_since(self.received) >= TTL {
             self.update.song = None;
         }
@@ -117,7 +146,7 @@ impl Playback {
     }
 }
 
-fn device(headers: &HeaderMap) -> Result<Device, StatusCode> {
+pub fn device(headers: &HeaderMap) -> Result<Device, StatusCode> {
     let mut values = headers.get_all(AUTHORIZATION).iter();
     let token = values
         .next()
@@ -133,7 +162,7 @@ fn device(headers: &HeaderMap) -> Result<Device, StatusCode> {
     Ok(Sha256::digest(token.as_bytes()).into())
 }
 
-fn valid(value: &str, limit: usize) -> bool {
+pub fn valid(value: &str, limit: usize) -> bool {
     !value.is_empty()
         && value.trim() == value
         && value.chars().count() <= limit
@@ -175,11 +204,11 @@ async fn live(State(devices): State<Devices>) -> Json<serde_json::Value> {
     Json(serde_json::json!(table.live(Instant::now())))
 }
 
-pub fn routes() -> Router {
+pub fn routes(devices: Devices) -> Router {
     Router::new()
         .route("/api/me/playback", put(update).get(read))
         .route("/api/live", get(live))
-        .with_state(Devices::default())
+        .with_state(devices)
 }
 
 #[cfg(test)]
@@ -261,11 +290,8 @@ mod tests {
     #[test]
     fn stale_track_disappears() {
         let now = Instant::now();
-        let mut state = Playback {
-            update: serde_json::from_value(sample()).unwrap(),
-            received: now,
-            listen: 1,
-        };
+        let mut state = Playback::new(1, now);
+        state.update = serde_json::from_value(sample()).unwrap();
         assert!(state.current(now).song.is_some());
         assert!(state.current(now + TTL).song.is_none());
     }

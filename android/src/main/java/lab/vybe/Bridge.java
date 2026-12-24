@@ -15,12 +15,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 public class Bridge extends NotificationListenerService {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
     private static Bridge connected;
     private static volatile long revision;
     private static int status = R.string.waiting;
@@ -164,7 +161,7 @@ public class Bridge extends NotificationListenerService {
         String name = settings.getString("name", "");
         int avatar = settings.getInt("avatar", 0);
         display(R.string.syncing);
-        NETWORK.execute(() -> {
+        Device.NETWORK.execute(() -> {
             if (revision != version) return;
             try {
                 Device.send(name, avatar, sharing, song);

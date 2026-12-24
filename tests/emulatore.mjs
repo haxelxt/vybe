@@ -1,5 +1,6 @@
 // Prova l'app Android vera in un emulatore, con un lettore musicale finto e il server locale.
 //   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
+//   node tests/emulatore.mjs --altro   apre un secondo telefono sullo stesso server, per provare note e chat
 //   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 5 minuti
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
@@ -9,13 +10,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
+import {here,north,phone} from './simula.mjs';
 
 const option=process.argv[2];
-if(option!==undefined&&option!=='--prova'){
- console.error('Uso: node tests/emulatore.mjs [--prova]');
+if(![undefined,'--altro','--prova'].includes(option)){
+ console.error('Uso: node tests/emulatore.mjs [--altro | --prova]');
  process.exit(1);
 }
-const auto=option==='--prova';
+const auto=option==='--prova',other=option==='--altro',device=auto?'vybe-prova':other?'vybe2':'vybe';
 const windows=process.platform==='win32',exe=windows?'.exe':'';
 const tools=path.resolve('../vybe-tools'),env={...process.env};
 if(!env.ANDROID_HOME){
@@ -27,8 +29,8 @@ env.JAVA_HOME||=path.join(tools,fs.readdirSync(tools).find(name=>/^jdk-17.*\d$/.
 env.ANDROID_SDK_ROOT=env.ANDROID_HOME;
 env.ANDROID_AVD_HOME=path.resolve('target/avd');
 const adbPath=env.ANDROID_HOME+'/platform-tools/adb'+exe;
-// Porte diverse: la prova automatica può girare mentre l'altro emulatore è aperto.
-const port=auto?5582:5580,serial='emulator-'+port;
+// Porte e dispositivi diversi: la prova automatica può girare mentre gli altri emulatori sono aperti.
+const port=auto?5582:other?5584:5580,serial='emulator-'+port;
 const adb=(...args)=>execFileSync(adbPath,['-s',serial,...args],{env,encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe']});
 const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
 const shell=(...args)=>adb('shell',args.map(quote).join(' '));
@@ -59,12 +61,12 @@ async function startServer(port){
 }
 
 function createDevice(){
- const dir=env.ANDROID_AVD_HOME+'/vybe.avd';
+ const dir=`${env.ANDROID_AVD_HOME}/${device}.avd`;
  if(fs.existsSync(dir+'/config.ini'))return;
  fs.mkdirSync(dir,{recursive:true});
- fs.writeFileSync(env.ANDROID_AVD_HOME+'/vybe.ini',`avd.ini.encoding=UTF-8\npath=${dir}\ntarget=android-35\n`);
- fs.writeFileSync(dir+'/config.ini',`AvdId=vybe
-avd.ini.displayname=vybe
+ fs.writeFileSync(`${env.ANDROID_AVD_HOME}/${device}.ini`,`avd.ini.encoding=UTF-8\npath=${dir}\ntarget=android-35\n`);
+ fs.writeFileSync(dir+'/config.ini',`AvdId=${device}
+avd.ini.displayname=${device}
 abi.type=x86_64
 hw.cpu.arch=x86_64
 hw.cpu.ncore=4
@@ -86,7 +88,7 @@ async function startEmulator(){
  createDevice();
  execFileSync(adbPath,['start-server'],{env,stdio:'ignore'});
  const log=fs.openSync('target/emulatore/emulatore-'+port+'.log','w');
- const child=spawn(env.ANDROID_HOME+'/emulator/emulator'+exe,['-avd','vybe','-port',String(port),'-no-snapshot','-no-boot-anim',
+ const child=spawn(env.ANDROID_HOME+'/emulator/emulator'+exe,['-avd',device,'-port',String(port),'-no-snapshot','-no-boot-anim',
   '-no-audio','-no-metrics',...(auto?['-no-window','-read-only']:[])],{env,stdio:['ignore',log,log]});
  let running=true;
  const closed=once(child,'exit').then(()=>{running=false});
@@ -107,9 +109,10 @@ function install(url){
  for(const apk of ['android/build/outputs/apk/debug/vybe-debug.apk','android/finto/build/outputs/apk/debug/finto-debug.apk'])
   adb('install','-r',apk);
  connect(url);
+ adb('emu','geo','fix',String(here.lon),String(here.lat));
 }
 const connect=url=>adb('reverse','tcp:4317','tcp:'+new URL(url).port);
-const openApp=()=>shell('am','start','-W','-n','lab.vybe/.Setup');
+const openApp=()=>shell('am','start','-W','-n','lab.vybe/.Nearby');
 
 // Comanda il lettore finto, che va in primo piano e lascia VYBE in background.
 function player(song,playing=true){
@@ -130,7 +133,7 @@ function nodes(){
   return {...node,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),visible:y2-y1>40};
  });
 }
-const find=label=>nodes().find(n=>n.visible&&(n.text===label||n['content-desc']===label||n.hint===label));
+const find=label=>nodes().find(n=>n.visible&&(n.text===label||n['content-desc']===label||n.hint===label||n['resource-id'].endsWith('/'+label)));
 
 // Cerca verso il basso, poi verso l'alto.
 async function tap(label){
@@ -143,6 +146,9 @@ async function tap(label){
  }
  assert.fail('Non trovo sullo schermo: '+label);
 }
+
+const screenshot=name=>fs.writeFileSync(`target/emulatore/${name}.png`,
+ execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
 
 function strings(){
  const xml=fs.readFileSync('android/src/main/res/values/strings.xml','utf8');
@@ -161,6 +167,7 @@ async function check(server){
   await action();
   console.log(`✔ ${label} (${Math.round((Date.now()-start)/1000)} s)`);
  };
+ const [friend,stranger,far]=[0,1,4].map(n=>phone(server.url,n));
  const one={title:'Midnight City',artist:'M83'},two={title:'La cura è "L\'amore" & altro',artist:'Björk'};
  try{
   shell('settings','put','secure','show_ime_with_hard_keyboard','0');
@@ -183,7 +190,39 @@ async function check(server){
    await until('permesso attivo',async()=>!!find(t.connected)||(shell('input','swipe',540,1300,540,700,300),false));
    await tap(t.enable);
    await shows(one);
-   fs.writeFileSync('target/emulatore/vybe.png',execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
+   // Dopo la registrazione si apre la pagina dei vicini, che chiede la posizione.
+   await until('richiesta della posizione',()=>!!find(t.location_allow));
+  });
+  await step('entro 100 metri: affinità in cima, gli altri visibili, chi è lontano no',async()=>{
+   await tap(t.location_allow);
+   await until('finestra di Android',()=>!!find('permission_allow_foreground_only_button'));
+   await tap('permission_allow_foreground_only_button');
+   for(const [p,song,place] of [[friend,{title:'Wait',artist:'M83'},north(30)],
+    [stranger,{title:'Dreams',artist:'Fleetwood Mac'},north(60)],[far,{title:'Redbone',artist:'Childish Gambino'},north(300)]]){
+    assert.equal(await p.send(song),204);
+    assert.equal((await p.nearby(place)).status,200);
+   }
+   await until('due persone vicine',()=>!!find('Wait')&&!!find('Dreams'),40);
+   assert.ok(find('Wait').y<find('Dreams').y);
+   assert.ok(find(t.match_artist));
+   assert.ok(!find('Redbone'));
+   screenshot('vicini');
+  });
+  await step('nota dall’app, risposta e chat',async()=>{
+   await tap('Wait');
+   await tap(t.note);
+   shell('input','text','Ciao');
+   await tap(t.send);
+   await until('nota ricevuta',async()=>(await friend.nearby()).data.chats.length===1);
+   await until('attesa della risposta',()=>!!find(t.note_waiting));
+   const [note]=(await friend.nearby()).data.chats;
+   assert.deepEqual([note.name,note.messages[0].text],[null,'Ciao']);
+   await friend.write(note.person,'Eccomi');
+   await until('chat aperta',()=>!!find('Eccomi')&&!!find(friend.name));
+   screenshot('chat');
+   await tap(t.back);
+   await Promise.all([friend,stranger,far].map(p=>p.send(null)));
+   await shows(one);
   });
   await step('cambio di brano con VYBE in background',async()=>{player(two);await shows(two)});
   await step('il podcast non viene condiviso',async()=>{player({title:'Notizie',artist:'Radio',genre:'Podcast'});await shows(null)});
@@ -217,6 +256,7 @@ async function check(server){
   });
   await step('pausa e ripresa da VYBE',async()=>{
    openApp();
+   await tap(t.profile);
    await tap(t.pause);await shows(null);
    await tap(t.resume);await shows(one);
   });
@@ -231,7 +271,7 @@ async function check(server){
   console.log('Prova superata');
  }catch(error){
   try{
-   fs.writeFileSync('target/emulatore/errore.png',execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
+   screenshot('errore');
    fs.writeFileSync('target/emulatore/errore.log',execFileSync(adbPath,['-s',serial,'logcat','-d','-t','2000'],{env,maxBuffer:1<<26}));
    console.error('Schermata e registro in target/emulatore');
   }catch{}
@@ -243,6 +283,10 @@ build();
 // A mano si può usare un server già avviato, per esempio insieme a simula.mjs.
 const local='http://127.0.0.1:'+(process.env.VYBE_PORT||'4317');
 const ready=!auto&&await fetch(local+'/api/live',{signal:AbortSignal.timeout(2500)}).then(r=>r.ok,()=>false);
+if(other&&!ready){
+ console.error('Avvia prima node tests/emulatore.mjs, che tiene acceso il server.');
+ process.exit(1);
+}
 const server=ready?{url:local,stop:async()=>{}}:await startServer(auto?'0':new URL(local).port);
 let emulator;
 try{

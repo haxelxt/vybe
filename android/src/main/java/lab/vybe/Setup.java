@@ -18,12 +18,8 @@ import java.util.HashSet;
 import java.util.Set;
 
 public class Setup extends Activity {
-    private static final int LIME = 0xffd1fa68, DARK = 0xff131416, PANEL = 0xff232428;
-    private static final int WHITE = 0xfffafaf7, SOFT = 0xffabaeb5;
-    private static final int[] ICONS = {R.drawable.headphones, R.drawable.bloom,
-            R.drawable.star, R.drawable.cat};
-    private static final int[] LABELS = {R.string.avatar_0, R.string.avatar_1,
-            R.string.avatar_2, R.string.avatar_3};
+    private static final int LIME = Look.LIME, DARK = Look.DARK, PANEL = Look.PANEL;
+    private static final int WHITE = Look.WHITE, SOFT = Look.SOFT;
 
     private SharedPreferences prefs;
     private LinearLayout layout;
@@ -133,7 +129,7 @@ public class Setup extends Activity {
             user.setText(prefs.getString("name", ""));
             user.setGravity(Gravity.CENTER_VERTICAL);
             user.setCompoundDrawablePadding(dp(12));
-            user.setCompoundDrawablesWithIntrinsicBounds(ICONS[avatar], 0, 0, 0);
+            user.setCompoundDrawablesWithIntrinsicBounds(Look.AVATARS[avatar], 0, 0, 0);
             track = text(0, 23, WHITE, 20);
             track.setBackground(rounded(PANEL));
             track.setPadding(dp(18), dp(18), dp(18), dp(18));
@@ -214,10 +210,10 @@ public class Setup extends Activity {
         text(R.string.choose, 19, WHITE, 18);
         LinearLayout row = new LinearLayout(this);
         add(row, 10);
-        for (int i = 0; i < ICONS.length; i++) {
+        for (int i = 0; i < Look.AVATARS.length; i++) {
             ImageButton item = new ImageButton(this);
-            item.setImageResource(ICONS[i]);
-            item.setContentDescription(getString(LABELS[i]));
+            item.setImageResource(Look.AVATARS[i]);
+            item.setContentDescription(getString(Look.AVATAR_NAMES[i]));
             item.setPadding(dp(6), dp(6), dp(6), dp(6));
             item.setScaleType(ImageView.ScaleType.FIT_CENTER);
             item.setOnClickListener(v -> {
@@ -258,12 +254,17 @@ public class Setup extends Activity {
             explain(R.string.permission);
             return;
         }
-        if (name != null) {
+        boolean first = name != null;
+        if (first) {
             prefs.edit().putString("name", Music.field(name.getText().toString()))
                     .putInt("avatar", avatar).putBoolean("adult", true).apply();
             draw();
         }
         share(true);
+        if (first) {
+            startActivity(new Intent(this, Nearby.class));
+            finish();
+        }
     }
 
     private void share(boolean enabled) {
