@@ -15,6 +15,8 @@ use std::{
 type Shared = Arc<Mutex<HashMap<String, Room>>>;
 type Error = (StatusCode, &'static str);
 type Reply = Result<Json<Value>, Error>;
+const MANUAL_TTL: Duration = Duration::from_secs(15 * 60);
+const BRIDGE_TTL: Duration = Duration::from_secs(12);
 const INVALID: Error = (StatusCode::UNAUTHORIZED, "INVALID_SESSION");
 const CLOSED: Error = (StatusCode::GONE, "ROOM_EXPIRED");
 const MISSING: Error = (StatusCode::NOT_FOUND, "ROOM_NOT_FOUND");
@@ -212,9 +214,12 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
         token.to_owned()
     };
     for m in room.members.values_mut() {
-        if m.last_update
-            .is_some_and(|t| t.elapsed() >= Duration::from_secs(12))
-        {
+        let ttl = if m.bridge.is_some() {
+            BRIDGE_TTL
+        } else {
+            MANUAL_TTL
+        };
+        if m.last_update.is_some_and(|t| t.elapsed() >= ttl) {
             m.song = None;
             m.last_update = None;
         }
@@ -254,11 +259,10 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
                     })
                 })
                 .transpose()?;
-            if phone {
-                me.last_update = Some(Instant::now())
-            } else {
-                me.manual()
+            if !phone {
+                me.manual();
             }
+            me.last_update = song.as_ref().map(|_| Instant::now());
             if !me.shared && song.is_some() {
                 room.sharers += 1;
                 me.shared = true;
@@ -334,6 +338,40 @@ mod tests {
             artist: "The xx".into(),
             cover: 2,
         }
+    }
+    #[test]
+    fn durata_manuale_e_rinnovo_esplicito() {
+        let (s, code, h) = setup();
+        let act = |a| run(s.clone(), h.clone(), a).unwrap().0;
+        let age = |seconds| {
+            s.lock()
+                .unwrap()
+                .get_mut(&code)
+                .unwrap()
+                .members
+                .values_mut()
+                .next()
+                .unwrap()
+                .last_update = Some(Instant::now() - Duration::from_secs(seconds));
+        };
+        act(Action::Manual(Some(song())));
+        age(890);
+        assert!(act(Action::View)["me"]["song"].is_object());
+        act(Action::Manual(Some(song())));
+        assert!(
+            s.lock().unwrap()[&code]
+                .members
+                .values()
+                .next()
+                .unwrap()
+                .last_update
+                .unwrap()
+                .elapsed()
+                < Duration::from_secs(10)
+        );
+        age(900);
+        assert!(act(Action::Reopen)["me"]["song"].is_null());
+        assert_eq!(s.lock().unwrap()[&code].sharers, 1);
     }
     #[tokio::test]
     async fn scadenza_blocca_tutte_le_azioni() {
