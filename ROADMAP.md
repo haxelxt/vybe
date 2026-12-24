@@ -14,7 +14,7 @@
 
 ## 2 · Interazione tra persone
 
-- [x] Persone in ascolto entro 100 metri, ordinate per affinità con il proprio brano.
+- [x] Persone in ascolto nelle vicinanze, per celle di circa 100 metri, ordinate per affinità con il proprio brano.
 - [x] Nota a chiunque sia vicino. La risposta apre la chat e mostra gli pseudonimi.
 - [x] Blocco di una persona.
 - [x] Notifica Android per note e messaggi ricevuti.
@@ -24,6 +24,11 @@
 
 ## Prima di uscire da localhost
 
+- [x] Posizione ridotta a una cella e limite agli spostamenti impossibili.
+- [x] ID casuali, diversi per ogni coppia di persone.
+- [x] Blocco e segnalazione solo di chi si è incontrato.
+- [x] Scadenza dei profili rinnovata da ogni richiesta dell'app.
+- [ ] Limite alle installazioni create in serie, che aggirano il controllo degli spostamenti.
 - [ ] HTTPS, registrazione controllata delle installazioni e limiti di frequenza.
 - [ ] Accesso protetto all'elenco degli ascolti.
 - [ ] Gestione delle segnalazioni: archivio ed esclusione di un'installazione.

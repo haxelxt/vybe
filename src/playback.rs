@@ -1,4 +1,5 @@
-use crate::nearby::{Bonds, Place, artists};
+use crate::grid::{Cell, Trail};
+use crate::nearby::{Bonds, Contact, artists};
 use axum::{
     Json, Router,
     extract::State,
@@ -8,7 +9,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -28,28 +29,31 @@ const RECENT: usize = 30;
 pub struct Table {
     pub devices: HashMap<Device, Playback>,
     pub bonds: Bonds,
+    // Who is where, to look only at the cells around somebody.
+    pub cells: HashMap<Cell, HashSet<Device>>,
     listens: u64,
-    people: u64,
+    // Orders the lists of people, and never leaves the server.
+    pub meetings: u64,
 }
 
 impl Table {
     pub fn store(&mut self, id: Device, update: Update, now: Instant) -> Result<(), StatusCode> {
+        self.expire(now);
         let known = self.devices.len();
         self.devices
-            .retain(|_, p| now.duration_since(p.received) < RETENTION);
+            .retain(|_, p| now.duration_since(p.seen) < RETENTION);
         if self.devices.len() < known {
-            let people: Vec<_> = self.devices.values().map(|p| p.person).collect();
+            let known: HashSet<_> = self.devices.keys().copied().collect();
             self.bonds
-                .retain(|(a, b), _| people.contains(a) && people.contains(b));
+                .retain(|(a, b), _| known.contains(a) && known.contains(b));
+            for p in self.devices.values_mut() {
+                p.met.retain(|other, _| known.contains(other));
+            }
         }
         if self.devices.len() >= CAPACITY && !self.devices.contains_key(&id) {
             return Err(StatusCode::SERVICE_UNAVAILABLE);
         }
-        let people = &mut self.people;
-        let playback = self.devices.entry(id).or_insert_with(|| {
-            *people += 1;
-            Playback::new(*people, now)
-        });
+        let playback = self.devices.entry(id).or_insert_with(|| Playback::new(now));
         // Heartbeats for the same song keep its place in the list.
         if playback.listen == 0 || playback.current(now).song != update.song {
             self.listens += 1;
@@ -60,12 +64,42 @@ impl Table {
             playback.recent.push_front(artist);
         }
         playback.recent.truncate(RECENT);
-        if !update.sharing {
-            playback.place = None;
-        }
+        let sharing = update.sharing;
         playback.update = update;
         playback.received = now;
+        playback.seen = now;
+        if !sharing {
+            self.hide(&id);
+        }
         Ok(())
+    }
+
+    // Old positions leave the grid, then memory. A forgotten phone has no trail left:
+    // its last one is older than the profile's retention.
+    fn expire(&mut self, now: Instant) {
+        let gone: Vec<_> = self
+            .devices
+            .iter()
+            .filter(|(_, p)| p.trail.is_some_and(|t| !t.fresh(now)))
+            .map(|(id, _)| *id)
+            .collect();
+        for id in gone {
+            self.hide(&id);
+            if let Some(p) = self.devices.get_mut(&id) {
+                p.trail = p.trail.filter(|t| !t.expired(now));
+            }
+        }
+    }
+
+    /// The profile behind an authenticated request, which keeps it from being forgotten.
+    pub fn enter(&mut self, id: &Device, now: Instant) -> Result<&mut Playback, StatusCode> {
+        let playback = self.devices.get_mut(id).ok_or(StatusCode::NOT_FOUND)?;
+        playback.seen = now;
+        Ok(playback)
+    }
+
+    pub fn read(&mut self, id: &Device, now: Instant) -> Result<&Update, StatusCode> {
+        Ok(self.enter(id, now)?.current(now))
     }
 
     // Public view: never add nicknames or anything derived from the credential.
@@ -117,24 +151,28 @@ pub struct Update {
 }
 
 pub struct Playback {
-    // Handle shown to other phones: a counter, unrelated to the credential.
-    pub person: u64,
     pub update: Update,
+    // Last song update: expires the song, not the profile.
     received: Instant,
+    // Last valid request of any kind: expires the profile.
+    seen: Instant,
     pub listen: u64,
     pub recent: VecDeque<String>,
-    pub place: Option<(Place, Instant)>,
+    pub trail: Option<Trail>,
+    // Who was in its list or wrote to it: only they can be blocked or reported.
+    pub met: HashMap<Device, Contact>,
 }
 
 impl Playback {
-    fn new(person: u64, now: Instant) -> Self {
+    fn new(now: Instant) -> Self {
         Self {
-            person,
             update: Update::default(),
             received: now,
+            seen: now,
             listen: 0,
             recent: VecDeque::new(),
-            place: None,
+            trail: None,
+            met: HashMap::new(),
         }
     }
 
@@ -195,8 +233,8 @@ async fn read(
 ) -> Result<Json<serde_json::Value>, StatusCode> {
     let id = device(&headers)?;
     let mut table = devices.lock().unwrap();
-    let playback = table.devices.get_mut(&id).ok_or(StatusCode::NOT_FOUND)?;
-    Ok(Json(serde_json::json!(playback.current(Instant::now()))))
+    let now = Instant::now();
+    Ok(Json(serde_json::json!(table.read(&id, now)?)))
 }
 
 async fn live(State(devices): State<Devices>) -> Json<serde_json::Value> {
@@ -290,7 +328,7 @@ mod tests {
     #[test]
     fn stale_track_disappears() {
         let now = Instant::now();
-        let mut state = Playback::new(1, now);
+        let mut state = Playback::new(now);
         state.update = serde_json::from_value(sample()).unwrap();
         assert!(state.current(now).song.is_some());
         assert!(state.current(now + TTL).song.is_none());

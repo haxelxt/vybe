@@ -10,6 +10,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.Build;
 import android.service.notification.StatusBarNotification;
 
@@ -30,7 +31,7 @@ final class Notices {
         return context.getSystemService(NotificationManager.class);
     }
 
-    // Handles and totals start over with the server: the text tells old and new apart.
+    // Totals start over after a block: the text tells old and new apart.
     private static int mark(Around.Chat chat) {
         return Objects.hash(chat.total(), chat.last().text());
     }
@@ -48,7 +49,7 @@ final class Notices {
     static void read(Context context, Around.Chat chat) {
         if (has(context, READ, chat)) return;
         marks(context).edit().putInt(READ + chat.id(), mark(chat)).apply();
-        manager(context).cancel(tag(chat), 0);
+        manager(context).cancel(chat.id(), 0);
     }
 
     /** Home shows every note and chat: nothing there needs a notification any more. */
@@ -83,7 +84,7 @@ final class Notices {
     static void update(Context context, List<Around.Chat> chats) {
         NotificationManager manager = manager(context);
         Set<String> waiting = new HashSet<>();
-        for (Around.Chat chat : chats) if (unread(context, chat)) waiting.add(tag(chat));
+        for (Around.Chat chat : chats) if (unread(context, chat)) waiting.add(chat.id());
         for (StatusBarNotification old : manager.getActiveNotifications()) {
             if (!waiting.contains(old.getTag())) manager.cancel(old.getTag(), old.getId());
         }
@@ -91,8 +92,8 @@ final class Notices {
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,
                 context.getString(R.string.notices_channel), NotificationManager.IMPORTANCE_HIGH));
         for (Around.Chat chat : chats) {
-            if (!waiting.contains(tag(chat)) || has(context, TOLD, chat)) continue;
-            manager.notify(tag(chat), 0, notification(context, chat));
+            if (!waiting.contains(chat.id()) || has(context, TOLD, chat)) continue;
+            manager.notify(chat.id(), 0, notification(context, chat));
             tell(context, chat);
         }
     }
@@ -101,14 +102,13 @@ final class Notices {
         marks(context).edit().putInt(TOLD + chat.id(), mark(chat)).apply();
     }
 
-    private static String tag(Around.Chat chat) { return String.valueOf(chat.id()); }
-
     // The nickname stays hidden until the chat opens, as everywhere else.
     private static Notification notification(Context context, Around.Chat chat) {
-        Intent talk = new Intent(context, Talk.class).putExtra(Talk.PERSON, chat.id());
+        // Extras do not tell two pending intents apart, the address does.
+        Intent talk = new Intent(context, Talk.class).putExtra(Talk.PERSON, chat.id())
+                .setData(Uri.fromParts("vybe", chat.id(), null));
         PendingIntent open = TaskStackBuilder.create(context).addNextIntentWithParentStack(talk)
-                .getPendingIntent((int) chat.id(),
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                .getPendingIntent(0, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         String text = chat.last().text();
         return new Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.notice)

@@ -35,7 +35,7 @@
     <string name="cancel">Cancel</string>
     <string name="track">%1$s\n%2$s</string>
     <string name="nearby">Around you</string>
-    <string name="range">Listeners within 100 metres</string>
+    <string name="range">Listeners nearby</string>
     <string name="profile">Profile and apps</string>
     <string name="match_song">Playing the same song as you</string>
     <string name="match_artist">Playing the same artist as you</string>
@@ -49,15 +49,15 @@
     <string name="chat_unread">Chat with %1$s, new message</string>
     <string name="paused_info">You see who is listening around you only while you share too.</string>
     <string name="location">VYBE needs your location</string>
-    <string name="location_info">We use it to find listeners within 100 metres, only while VYBE is open. Others never see where you are or how far away. Choose precise location.</string>
+    <string name="location_info">We use it to find listeners within about 300 metres, only while VYBE is open. The server keeps only the area, about 100 metres wide. Others never see where you are or how far away. Choose precise location.</string>
     <string name="location_allow">Allow location</string>
     <string name="location_off">Location is off</string>
-    <string name="location_off_info">Turn it on to find listeners within 100 metres.</string>
+    <string name="location_off_info">Turn it on to find listeners nearby.</string>
     <string name="offline">Server unreachable</string>
     <string name="searching">Finding your location</string>
     <string name="searching_info">This can take a while indoors. It is faster near a window.</string>
     <string name="alone">Nobody is listening here</string>
-    <string name="alone_info">When someone with VYBE plays music within 100 metres they show up here, even if your tastes differ.</string>
+    <string name="alone_info">When someone with VYBE plays music nearby they show up here, even if your tastes differ.</string>
     <string name="notices">Know when someone writes</string>
     <string name="notices_info">VYBE can notify you about notes and messages while you share, even when it is closed.</string>
     <string name="notices_allow">Turn on notifications</string>
@@ -92,7 +92,7 @@
     <string name="unblock_title">Unblock this person?</string>
     <string name="unblock_info">You can see each other again when you are nearby. The deleted conversation does not come back.</string>
     <plurals name="listeners">
-        <item quantity="one">One listener within 100 metres</item>
-        <item quantity="other">%d listeners within 100 metres</item>
+        <item quantity="one">One listener nearby</item>
+        <item quantity="other">%d listeners nearby</item>
     </plurals>
 </resources>

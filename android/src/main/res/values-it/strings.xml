@@ -35,7 +35,7 @@
     <string name="cancel">Annulla</string>
     <string name="track">%1$s\n%2$s</string>
     <string name="nearby">Intorno a te</string>
-    <string name="range">Chi ascolta entro 100 metri</string>
+    <string name="range">Chi ascolta nelle vicinanze</string>
     <string name="profile">Profilo e app</string>
     <string name="match_song">Sta ascoltando il tuo stesso brano</string>
     <string name="match_artist">Ascolta il tuo stesso artista</string>
@@ -49,15 +49,15 @@
     <string name="chat_unread">Chat con %1$s, nuovo messaggio</string>
     <string name="paused_info">Vedi chi ascolta intorno a te solo mentre condividi anche tu.</string>
     <string name="location">Serve la tua posizione</string>
-    <string name="location_info">La usiamo per trovare chi ascolta entro 100 metri, solo mentre VYBE è aperta. Gli altri non vedono dove sei né a che distanza. Scegli la posizione precisa.</string>
+    <string name="location_info">La usiamo per trovare chi ascolta nel raggio di circa 300 metri, solo mentre VYBE è aperta. Il server conserva solo la zona, di circa 100 metri. Gli altri non vedono dove sei né a che distanza. Scegli la posizione precisa.</string>
     <string name="location_allow">Consenti la posizione</string>
     <string name="location_off">La posizione è spenta</string>
-    <string name="location_off_info">Accendila per trovare chi ascolta entro 100 metri.</string>
+    <string name="location_off_info">Accendila per trovare chi ascolta nelle vicinanze.</string>
     <string name="offline">Server non raggiungibile</string>
     <string name="searching">Cerco la tua posizione</string>
     <string name="searching_info">Al chiuso può volerci un po’. Vicino a una finestra è più veloce.</string>
     <string name="alone">Nessuno in ascolto qui</string>
-    <string name="alone_info">Quando qualcuno con VYBE ascolta musica entro 100 metri compare qui, anche se i gusti sono diversi.</string>
+    <string name="alone_info">Quando qualcuno con VYBE ascolta musica nelle vicinanze compare qui, anche se i gusti sono diversi.</string>
     <string name="notices">Scopri quando ti scrivono</string>
     <string name="notices_info">Mentre condividi, VYBE può avvisarti di note e messaggi anche quando è chiusa.</string>
     <string name="notices_allow">Attiva le notifiche</string>
@@ -92,8 +92,8 @@
     <string name="unblock_title">Sbloccare questa persona?</string>
     <string name="unblock_info">Potrete vedervi di nuovo quando siete vicini. La conversazione cancellata non torna.</string>
     <plurals name="listeners">
-        <item quantity="one">Una persona in ascolto entro 100 metri</item>
-        <item quantity="many">%d persone in ascolto entro 100 metri</item>
-        <item quantity="other">%d persone in ascolto entro 100 metri</item>
+        <item quantity="one">Una persona in ascolto nelle vicinanze</item>
+        <item quantity="many">%d persone in ascolto nelle vicinanze</item>
+        <item quantity="other">%d persone in ascolto nelle vicinanze</item>
     </plurals>
 </resources>

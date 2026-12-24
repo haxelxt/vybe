@@ -30,7 +30,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Home: who is listening within 100 metres, closest taste first. */
+/** Home: who is listening nearby, closest taste first. */
 public class Nearby extends Activity {
     private enum Panel { LOADING, FAILED, ACCESS, PAUSED, PERMISSION, LOCATION, SEARCHING, ALONE, NONE }
     // What a card shows. Equal content keeps its view, so cards glide to a new rank.
@@ -201,7 +201,7 @@ public class Nearby extends Activity {
         };
     }
 
-    private void talk(long person) {
+    private void talk(String person) {
         startActivity(new Intent(this, Talk.class).putExtra(Talk.PERSON, person));
     }
 

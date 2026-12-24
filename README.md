@@ -4,7 +4,7 @@
 
 VYBE vuole far incontrare persone con gli stessi gusti musicali: rileva cosa ascolti, mostra chi ascolta musica vicino a te e permette di mandargli una nota. Se l'altro risponde, si apre una chat. Non è un'app di incontri.
 
-**Oggi funziona in locale.** L'app Android rileva il brano in riproduzione e mostra chi ascolta musica entro 100 metri, con i gusti più affini in cima e tutti gli altri comunque visibili. A chiunque si può mandare una nota: se risponde, si apre la chat. Una pagina web mostra gli ascolti attivi, senza pseudonimi. Il server tiene tutto in memoria e accetta solo connessioni dallo stesso computer.
+**Oggi funziona in locale.** L'app Android rileva il brano in riproduzione e mostra chi ascolta musica nelle vicinanze, con i gusti più affini in cima e tutti gli altri comunque visibili. A chiunque si può mandare una nota: se risponde, si apre la chat. Una pagina web mostra gli ascolti attivi, senza pseudonimi. Il server tiene tutto in memoria e accetta solo connessioni dallo stesso computer.
 
 <p>
 <img src="docs/vicini.png" alt="Schermata Intorno a te: in alto la scheda grande di chi ascolta lo stesso artista, sotto un altro ascoltatore, in fondo il proprio brano" width="240">
@@ -19,7 +19,7 @@ Da sinistra: **Intorno a te** e la chat nell'app Android, qui in inglese, e la p
 | Fase | Stato | Cosa c'è e cosa manca |
 |---|---|---|
 | 1. App Android e invio dei brani | Provata nell'emulatore, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
-| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Raggio di 100 metri, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
+| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Celle di circa 100 metri, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
 | 3. Notifiche delle note | Provata nell'emulatore, da provare su un telefono | Avviso per note e messaggi mentre condividi, entro circa 30 secondi a telefono attivo |
 | 4. Chat | Provata nell'emulatore, da provare su un telefono | Chat di testo, blocco, sblocco e segnalazione |
 | 5. Prova tra amici | Da fare | Il server risponde solo in locale, senza HTTPS, inviti o limiti di frequenza |
@@ -50,7 +50,7 @@ flowchart TD
     end
     subgraph computer["Computer, solo 127.0.0.1:4317"]
         playback["playback.rs<br/>profili e ascolti"]
-        nearby["nearby.rs<br/>distanza, affinità, note e chat"]
+        nearby["nearby.rs<br/>celle, affinità, note e chat"]
         memory[("Memoria<br/>max 256 installazioni")]
         playback <--> memory
         nearby <--> memory
@@ -104,10 +104,10 @@ stateDiagram-v2
     Visibile --> Visibile: invio ripetuto o brano nuovo
     Visibile --> Profilo: stop, pausa o 100 s senza invii
     Profilo --> Visibile: nuovo brano
-    Profilo --> [*]: 24 ore senza invii
+    Profilo --> [*]: 24 ore senza richieste
 ```
 
-Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. L'eliminazione dopo 24 ore avviene al primo aggiornamento successivo di un telefono qualsiasi. L'arresto del server cancella subito tutto.
+Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. Le 24 ore ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Contano invece solo gli invii del brano per i 100 secondi. L'eliminazione avviene al primo aggiornamento successivo di un telefono qualsiasi. L'arresto del server cancella subito tutto.
 
 ### Identità del telefono
 
@@ -126,7 +126,7 @@ Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una crede
 flowchart TD
     start["Altro telefono"] --> sharing{"Condividete entrambi<br/>e ha un brano attivo?"}
     sharing -->|No| hidden["Non compare"]
-    sharing -->|Sì| range{"Entro 100 metri, con<br/>posizioni recenti?"}
+    sharing -->|Sì| range{"Stessa cella o adiacente,<br/>con posizioni recenti?"}
     range -->|No| hidden
     range -->|Sì| blocked{"Uno dei due<br/>ha bloccato l'altro?"}
     blocked -->|Sì| hidden
@@ -144,7 +144,9 @@ A parità di affinità viene prima l'ascolto più recente. Il genere non conta: 
 L'elenco mostra al massimo 60 persone.
 
 - **Reciprocità.** Vedi gli altri solo mentre condividi anche tu.
-- **Posizione.** Serve quella precisa e resta valida 10 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. Chi si allontana può quindi restare in elenco fino a 10 minuti. La pausa la cancella subito.
+- **Celle.** Il server converte subito la posizione in una cella di circa 100 metri di lato e non conserva le coordinate. Vedi chi sta nella tua cella o in una delle otto intorno: sempre entro 100 metri, mai oltre circa 280. In mezzo dipende da dove cadono i confini. Lungo rare linee est-ovest, dove cambia il numero di colonne, si arriva a circa 365.
+- **Spostamenti.** Sono ammessi fino a 300 km/h, più 300 metri per gli errori del GPS. Uno spostamento più rapido viene ignorato: resta valida la cella precedente, senza rinnovarne la scadenza.
+- **Posizione.** Serve quella precisa e resta valida 10 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. Chi si allontana può quindi restare in elenco fino a 10 minuti. La pausa ti toglie subito dagli elenchi. L'ultima cella resta al server fino a un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 
 ### Dalla nota alla chat
 
@@ -160,7 +162,7 @@ sequenceDiagram
         S-->>L: Persone vicine e conversazioni
     end
     A->>S: Nota per l'ascoltatore vicino
-    S->>S: Controlla che sia nel raggio
+    S->>S: Controlla che sia vicino
     S-->>A: 204
     S-->>L: Al prossimo aggiornamento, nota senza pseudonimo
     alt Leo risponde
@@ -184,7 +186,7 @@ stateDiagram-v2
     state "Chat aperta" as Chat
     state "Bloccati" as Bloccati
     [*] --> Nessuno
-    Nessuno --> Attesa: nota, entro 100 metri
+    Nessuno --> Attesa: nota, nelle vicinanze
     Attesa --> Chat: risposta
     Attesa --> Ignorata: chi la riceve la ignora
     Ignorata --> Chat: chi l'ha ignorata scrive
@@ -198,9 +200,9 @@ stateDiagram-v2
 
 - **Nota.** Una sola per persona, di 280 caratteri al massimo, finché non risponde. Chi la riceve può rispondere, ignorarla o bloccare. Chi l'ha scritta non viene avvisato se è ignorata.
 - **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
-- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione.
+- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, anche se nel frattempo si è allontanato.
 - **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
-- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Il server scrive nel terminale motivo, identificativi, pseudonimo della persona segnalata e il suo ultimo messaggio. Non la esclude: per ora decide chi gestisce il server.
+- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Il server scrive nel terminale motivo, codici interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Non la esclude: per ora decide chi gestisce il server.
 
 ### Notifiche
 
@@ -232,7 +234,7 @@ node tests/simula.mjs 60       # demo di 60 secondi
 node tests/simula.mjs --prova  # prova automatica con esito
 ```
 
-La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 100 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. La prova automatica usa un server isolato e verifica ordine, pausa, vicinanza, note, segnalazione, sblocco, dati non validi, limite di 256 installazioni e riavvio.
+La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 60 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. La prova automatica usa un server isolato e verifica ordine, pausa, vicinanza, spostamenti impossibili, ID opachi, note, segnalazione, sblocco, dati non validi, limite di 256 installazioni e riavvio.
 
 I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non viene eseguito. Per quello serve l'emulatore.
 
@@ -286,6 +288,8 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 | `POST /api/people/{id}/report` | La stessa | Segnala e blocca: `{"reason":"spam"}`, oppure `harassment`, `minor`, `other` |
 | `GET /api/live` | Nessuna | Elenca titolo, artista e avatar degli ascolti attivi, dal più recente |
 
+`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby` e vale finché esistono entrambi i profili. Con un ID inesistente, o ricevuto da un altro telefono, la risposta è 404.
+
 Esempio di corpo per il `PUT`. Senza un brano, `song` è `null`:
 
 ```json
@@ -306,7 +310,8 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 |---|---|
 | [src/main.rs](src/main.rs) | Avvio, controllo dell'host e intestazioni di sicurezza |
 | [src/playback.rs](src/playback.rs) | API, validazione, scadenze ed elenco degli ascolti |
-| [src/nearby.rs](src/nearby.rs) | Persone entro 100 metri, affinità, note, chat, blocco e segnalazione |
+| [src/grid.rs](src/grid.rs) | Celle, vicinanza e controllo degli spostamenti |
+| [src/nearby.rs](src/nearby.rs) | Persone vicine, affinità, note, chat, blocco e segnalazione |
 | [src/web.rs](src/web.rs) | File della pagina incorporati nel server |
 | [web](web) | Pagina In ascolto, in italiano e inglese |
 | [android/src/main](android/src/main) | App Android, in italiano e inglese |

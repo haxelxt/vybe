@@ -195,7 +195,7 @@ async function check(server){
    // Dopo la registrazione si apre la pagina dei vicini, che chiede la posizione.
    await until('richiesta della posizione',()=>!!find(t.location_allow));
   });
-  await step('entro 100 metri: affinità in cima, gli altri visibili, chi è lontano no',async()=>{
+  await step('persone vicine: affinità in cima, gli altri visibili, chi è lontano no',async()=>{
    await tap(t.location_allow);
    await until('finestra di Android',()=>!!find('permission_allow_foreground_only_button'));
    await tap('permission_allow_foreground_only_button');

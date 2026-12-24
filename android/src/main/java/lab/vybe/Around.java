@@ -27,16 +27,16 @@ import java.util.function.IntConsumer;
 final class Around {
     enum Match { NONE, RECENT, ARTIST, SONG }
 
-    record Person(long id, int avatar, String title, String artist, Match match) {}
+    record Person(String id, int avatar, String title, String artist, Match match) {}
     record Message(boolean mine, String text) {}
-    record Chat(long id, int avatar, String name, long total, List<Message> messages) {
+    record Chat(String id, int avatar, String name, long total, List<Message> messages) {
         boolean open() { return name != null; }
         Message last() { return messages.get(messages.size() - 1); }
         boolean unread() { return Notices.unread(app, this); }
     }
 
     /** Nickname and song are null when they were not visible at the time of the block. */
-    record Blocked(long id, int avatar, String name, String title, String artist) {}
+    record Blocked(String id, int avatar, String name, String title, String artist) {}
 
     enum State { LOADING, READY, FAILED }
 
@@ -72,13 +72,13 @@ final class Around {
     static List<Chat> chats() { return chats; }
     static List<Blocked> blocked() { return blocked; }
 
-    static Person person(long id) {
-        for (Person person : people) if (person.id() == id) return person;
+    static Person person(String id) {
+        for (Person person : people) if (person.id().equals(id)) return person;
         return null;
     }
 
-    static Chat chat(long id) {
-        for (Chat chat : chats) if (chat.id() == id) return chat;
+    static Chat chat(String id) {
+        for (Chat chat : chats) if (chat.id().equals(id)) return chat;
         return null;
     }
 
@@ -135,7 +135,7 @@ final class Around {
         return SystemClock.elapsedRealtimeNanos() - location.getElapsedRealtimeNanos();
     }
 
-    // A range of 100 metres makes sense only with a fix at least that precise.
+    // Cells of 100 metres make sense only with a fix at least that precise.
     private static void accept(Location next) {
         if (!next.hasAccuracy() || next.getAccuracy() > PRECISE || age(next) > FRESH) return;
         if (fix == null || age(fix) > SETTLED || next.getAccuracy() <= fix.getAccuracy()) fix = next;
@@ -186,7 +186,7 @@ final class Around {
             JSONArray list = data.getJSONArray("people");
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.getJSONObject(i);
-                nextPeople.add(new Person(item.getLong("person"), item.getInt("avatar"),
+                nextPeople.add(new Person(item.getString("person"), item.getInt("avatar"),
                         item.getString("title"), item.getString("artist"),
                         Match.valueOf(item.getString("match").toUpperCase(Locale.ROOT))));
             }
@@ -200,7 +200,7 @@ final class Around {
                     JSONObject text = texts.getJSONObject(k);
                     messages.add(new Message(text.getBoolean("mine"), text.getString("text")));
                 }
-                nextChats.add(new Chat(item.getLong("person"), item.getInt("avatar"),
+                nextChats.add(new Chat(item.getString("person"), item.getInt("avatar"),
                         item.isNull("name") ? null : item.getString("name"),
                         item.getLong("total"), messages));
             }
@@ -209,7 +209,7 @@ final class Around {
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.getJSONObject(i);
                 JSONObject song = item.optJSONObject("song");
-                nextBlocked.add(new Blocked(item.getLong("person"), item.getInt("avatar"),
+                nextBlocked.add(new Blocked(item.getString("person"), item.getInt("avatar"),
                         item.isNull("name") ? null : item.getString("name"),
                         song == null ? null : song.getString("title"),
                         song == null ? null : song.getString("artist")));
@@ -225,21 +225,21 @@ final class Around {
         }
     }
 
-    static void write(long person, String text, IntConsumer done) {
+    static void write(String person, String text, IntConsumer done) {
         act(person, "note", Map.of("text", text), done);
     }
 
-    static void ignore(long person, IntConsumer done) { act(person, "ignore", Map.of(), done); }
-    static void block(long person, IntConsumer done) { act(person, "block", Map.of(), done); }
-    static void unblock(long person, IntConsumer done) { act(person, "unblock", Map.of(), done); }
+    static void ignore(String person, IntConsumer done) { act(person, "ignore", Map.of(), done); }
+    static void block(String person, IntConsumer done) { act(person, "block", Map.of(), done); }
+    static void unblock(String person, IntConsumer done) { act(person, "unblock", Map.of(), done); }
 
     /** Also blocks the person. */
-    static void report(long person, String reason, IntConsumer done) {
+    static void report(String person, String reason, IntConsumer done) {
         act(person, "report", Map.of("reason", reason), done);
     }
 
     // Reports the HTTP status, or 0 when the server cannot be reached.
-    private static void act(long person, String action, Map<String, String> body, IntConsumer done) {
+    private static void act(String person, String action, Map<String, String> body, IntConsumer done) {
         Device.NETWORK.execute(() -> {
             int code = 0;
             try {

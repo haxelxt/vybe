@@ -90,7 +90,7 @@ public class Blocked extends Activity {
         return row;
     }
 
-    private void confirm(long person) {
+    private void confirm(String person) {
         new AlertDialog.Builder(this).setTitle(R.string.unblock_title).setMessage(R.string.unblock_info)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.unblock, (d, w) -> Around.unblock(person, code -> {

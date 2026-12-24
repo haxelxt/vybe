@@ -1,3 +1,4 @@
+mod grid;
 mod nearby;
 mod playback;
 mod web;

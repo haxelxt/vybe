@@ -27,7 +27,7 @@ public class Talk extends Activity {
     // Same order as the labels in chooseReason.
     private static final String[] REASONS = {"harassment", "spam", "minor", "other"};
 
-    private long id;
+    private String id;
     private ScrollView scroll;
     private LinearLayout header, content, compose;
     private TextView hint;
@@ -40,7 +40,7 @@ public class Talk extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        id = getIntent().getLongExtra(PERSON, 0);
+        id = getIntent().getStringExtra(PERSON);
         LinearLayout root = Look.column(this);
         root.setFitsSystemWindows(true);
 

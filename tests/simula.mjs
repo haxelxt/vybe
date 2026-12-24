@@ -81,7 +81,7 @@ async function check(){
    assert.equal(await b.send(songs[1]),204);
    assert.equal((await titles())[0],songs[1].title);
   });
-  await step('entro 100 metri si vedono tutti, i più affini in cima',async()=>{
+  await step('chi è vicino si vede, i più affini in cima',async()=>{
    await a.send({title:'Wait',artist:'M83'});
    await b.send(songs[4]);
    await c.send(songs[0]);
@@ -90,8 +90,20 @@ async function check(){
    await c.nearby(north(90));
    const {data}=await a.nearby(here);
    assert.deepEqual(data.people.map(p=>[p.title,p.match]),[[songs[0].title,'artist'],[songs[4].title,'recent']]);
-   await b.nearby(north(150));
+   // Le celle sono fisse: fino a circa 280 metri dipende da dove cadono i confini.
+   await b.nearby(north(300));
    assert.deepEqual((await a.nearby()).data.people.map(p=>p.title),[songs[0].title]);
+  });
+  await step('un salto impossibile non cambia la posizione',async()=>{
+   await c.nearby({lat:41.9,lon:12.49});
+   assert.deepEqual((await a.nearby()).data.people.map(p=>p.title),[songs[0].title]);
+  });
+  await step('ID opachi, inutili a chi non ha incontrato la persona',async()=>{
+   const [{person}]=(await a.nearby()).data.people,[{person:other}]=(await c.nearby()).data.people;
+   assert.match(person,/^[0-9a-f]{32}$/);
+   assert.notEqual(person,other);
+   for(const action of ['block','report'])
+    assert.equal((await b.act(person,action,action==='report'?{reason:'spam'}:{})).status,404);
   });
   await step('una nota, la risposta apre la chat e mostra i nomi',async()=>{
    const [{person}]=(await a.nearby()).data.people;
@@ -163,7 +175,7 @@ async function demo(seconds){
   const result=await p.send(song).catch(()=>'server non raggiungibile');
   if(!end.signal.aborted)console.log(`${p.name.padEnd(5)} ${song?`▶ ${song.title} – ${song.artist}`:'⏸ pausa'}${result===204?'':`  (errore: ${result})`}`);
  };
- // Tutti entro 100 metri tranne l'ultimo. Rispondono alle note e nelle chat.
+ // Tutti vicini tranne l'ultimo. Rispondono alle note e nelle chat.
  const replies=['Che bella scelta!','La ascolto da giorni','Consigliami qualcosa di simile','Dal vivo è ancora meglio'];
  const stay=async(p,n)=>{
   try{
