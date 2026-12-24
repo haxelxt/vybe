@@ -48,7 +48,6 @@ pub struct Member {
     internal: String,
     listen: String,
     notes: HashSet<String>,
-    earlier: HashSet<String>,
     sent: bool,
     song: Option<Song>,
     pairing: Option<(String, Instant)>,
@@ -72,14 +71,10 @@ impl Member {
     }
     fn change(&mut self, song: Option<Song>) {
         if self.song != song {
-            self.earlier.extend(self.notes.drain());
+            self.notes.clear();
             self.listen = random::<16>();
             self.song = song;
         }
-    }
-
-    fn received_from(&self, sender: &str) -> bool {
-        self.notes.contains(sender) || self.earlier.contains(sender)
     }
 
     fn public_listen(&self, viewer: &Member, revealed: bool) -> Option<Value> {
@@ -131,7 +126,7 @@ impl Room {
             self.senders += 1;
         }
         let sender = me.internal.clone();
-        let reciprocal = me.received_from(&recipient);
+        let reciprocal = me.notes.contains(&recipient);
         let other = self.members.get_mut(&target).unwrap();
         if send {
             other.notes.insert(sender.clone());
@@ -483,7 +478,13 @@ mod tests {
         assert_ne!(changed[1]["ref"], initial[0]["ref"]);
     }
     #[tokio::test]
-    async fn anonimato_e_reciprocita_tra_ascolti_diversi() {
+    async fn reciprocita_solo_su_ascolti_attivi() {
+        for fine in ["cambio", "scadenza", "interruzione"] {
+            verifica_fine_ascolto(fine).await;
+        }
+    }
+
+    async fn verifica_fine_ascolto(fine: &str) {
         let (s, code, ada) = setup();
         let Json(b) = join(
             State(s.clone()),
@@ -521,15 +522,52 @@ mod tests {
             }
         }
         let other = received["songs"][0]["ref"].as_str().unwrap().to_owned();
-        act(&ada, Action::Manual(None));
-        act(&ada, Action::Manual(Some(song())));
+        match fine {
+            "cambio" => {
+                act(
+                    &ada,
+                    Action::Manual(Some(Song {
+                        title: "Nuovo".into(),
+                        ..song()
+                    })),
+                );
+            }
+            "scadenza" => {
+                let mut rooms = s.lock().unwrap();
+                let owner = rooms
+                    .get_mut(&code)
+                    .unwrap()
+                    .members
+                    .values_mut()
+                    .find(|m| m.creator)
+                    .unwrap();
+                owner.last_update = Some(Instant::now() - MANUAL_TTL);
+            }
+            "interruzione" => {
+                act(&ada, Action::Manual(None));
+            }
+            _ => unreachable!(),
+        }
+        let late = act(&ada, Action::Note(other.clone(), true));
+        assert_eq!(late["me"]["received"], 0);
+        assert!(
+            late["songs"][0].get("nickname").is_none(),
+            "nome rivelato dopo {fine}"
+        );
+        if fine != "cambio" {
+            act(&ada, Action::Manual(Some(song())));
+        }
         let renewed = act(&bob, Action::View);
         assert_ne!(renewed["songs"][0]["ref"], before["songs"][0]["ref"]);
         assert_eq!(renewed["songs"][0]["noted"], false);
         assert!(renewed["songs"][0].get("nickname").is_none());
-        let mutual = act(&ada, Action::Note(other.clone(), true));
+        let current = renewed["songs"][0]["ref"].as_str().unwrap().to_owned();
+        act(&bob, Action::Note(current, true));
+        let mutual = act(&ada, Action::View);
         assert_eq!(mutual["songs"][0]["nickname"], "Bob");
         act(&ada, Action::Note(other, false));
+        act(&ada, Action::Manual(None));
+        act(&ada, Action::Manual(Some(song())));
         assert_eq!(act(&bob, Action::Reopen)["songs"][0]["nickname"], "Ada");
         s.lock().unwrap().get_mut(&code).unwrap().deadline = Instant::now();
         assert_eq!(run(s, bob, Action::View).unwrap_err(), CLOSED);

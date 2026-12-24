@@ -22,7 +22,7 @@ Il [laboratorio](http://127.0.0.1:4317/lab) crea una stanza di prova isolata con
 3. Dall’altra finestra invia una nota al primo partecipante. Solo voi due vedrete i rispettivi pseudonimi accanto agli ascolti. Una terza finestra con un profilo diverso continuerà a vedere gli avatar anonimi.
 4. Tocca nuovamente la nota per ritirarla. Prima della reciprocità il ritiro annulla quel gesto. Dopo lo scambio, i nomi restano visibili tra le due sessioni fino alla chiusura, anche cambiando brano o ritirando le note. Uscire esplicitamente termina la sessione.
 
-Ogni ascolto riceve al massimo una nota da ogni mittente. Al cambio di brano il contatore riparte da zero e il vecchio pulsante non può agire sul nuovo ascolto. Le note già inviate e non ritirate continuano a valere per la reciprocità nella stanza. La raccolta personale arriverà nella fase 3.
+Ogni ascolto riceve al massimo una nota da ogni mittente. Al cambio di brano il contatore riparte da zero e il vecchio pulsante non può agire sul nuovo ascolto. Una nota vale per la reciprocità solo mentre è attivo l’ascolto a cui è stata inviata. Se il destinatario cambia brano, interrompe la condivisione o lascia scadere l’ascolto, una nota non ricambiata decade. Condividere di nuovo lo stesso brano non la riattiva. La raccolta personale arriverà nella fase 3.
 
 ## Sessione e dati
 
