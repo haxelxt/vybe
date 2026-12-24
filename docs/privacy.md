@@ -1,17 +1,30 @@
-# Quanto rivela il radar
+# Privacy nelle stanze VYBE
 
-Nel laboratorio chiunque può scegliere un profilo e leggerne direttamente la posizione. Anche separando le sessioni, resterebbe un rischio se il server si fidasse delle coordinate dichiarate da chi osserva.
+## Chi può entrare
 
-## Stima attraverso i confini
+Il codice di otto caratteri nel link è un invito condivisibile. Chi lo riceve e può raggiungere il server locale può entrare mentre la stanza è aperta, anche se il link è stato inoltrato. Il codice può restare nella cronologia del browser o negli appunti. Condividilo solo con le persone che vuoi invitare.
 
-Supponiamo che un profilo riconoscibile rimanga fermo e visibile. Chi osserva può dichiarare una posizione fittizia e confrontare i risultati a 20, 150 e 1.000 metri. Se il profilo compare a 150 m ma non a 20 m, si trova in una corona circolare centrata sulla posizione dichiarata. Anche la fascia mostrata a 1 km comunica questa informazione.
+Il server ascolta su 127.0.0.1. Usa nomi di prova e mantieni il servizio su localhost. Con il collegamento USB anche le app del telefono possono raggiungere la porta inoltrata.
 
-Ripetendo l’osservazione da centri diversi si restringe l’intersezione delle zone compatibili. Il passaggio da presente ad assente rivela un confine anche con un solo raggio. Movimento, invisibilità e interruzioni dell’ascolto rendono ambigue le assenze. L’ordine per ID elimina un ulteriore indizio sulla distanza relativa tra profili nella stessa fascia.
+## Chi può usare la tua sessione
 
-## Misure da valutare prima di usare dati reali
+Il token personale è distinto dal codice della stanza. Il browser lo invia al server nell’intestazione Authorization e lo conserva in localStorage per stanza. Le schede dello stesso profilo sulla stessa origine condividono la credenziale. Chi usa il tuo profilo o legge il token può agire come te e, se hai creato la stanza, vedere i totali.
 
-- **Celle approssimate**. Calcolare la vicinanza su celle per entrambi i profili, senza usare coordinate esatte per filtri o fasce. Celle grandi riducono la precisione ma introducono errori vicino ai bordi.
-- **Raggio unico**. Eliminare anche le fasce interne. Si riducono le informazioni per singola osservazione, ma resta il confine di inclusione.
-- **Limiti agli spostamenti**. Limitare lato server frequenza e ampiezza degli aggiornamenti in rapporto al tempo trascorso. Valutare falsi positivi sui trasporti e aggiramenti tramite più profili.
+Su un computer condiviso usa un profilo separato e premi **Esci** prima di lasciarlo. Chiudere la scheda conserva la sessione. **Esci** invalida la sessione sul server, rimuove il partecipante attivo e cancella la credenziale locale di quella stanza. Un ingresso successivo crea una nuova sessione, anche con lo stesso pseudonimo. Il ruolo di creatore non viene riassegnato.
 
-Queste tre misure sono ipotesi da provare con dati fittizi. Nessuna è attiva nel prototipo.
+## Cosa possono dedurre gli altri
+
+L’elenco restituisce titolo, artista e copertina degli ascolti altrui, in ordine di inizio. Omette nomi e identificativi dei partecipanti. Il server conosce lo pseudonimo e l’associazione tra sessione e ascolto.
+
+Con due partecipanti è facile attribuire il brano dell’altra persona. Anche in un gruppo più grande un titolo insolito, l’ordine dei cambi o un’uscita visibile possono rivelare chi sta ascoltando. Evita dati personali nei titoli, negli artisti e nel nome della stanza.
+
+Solo la sessione del creatore riceve i tre totali cumulativi durante la serata. Contano le sessioni entrate, quelle che hanno condiviso almeno una volta e quelle tornate dopo almeno 30 minuti dall’ingresso. Il server usa indicatori interni per evitare doppi conteggi. Le uscite non decrementano i totali. Non vengono mostrate schede individuali, ma in gruppi piccoli anche la variazione di un totale può rendere riconoscibile un’azione.
+
+## Quanto restano i dati
+
+- **Ascolto manuale** — Rimane visibile per 15 minuti dall’ultimo salvataggio, salvo cambio, interruzione, uscita o chiusura anticipata. Riaprire la scheda non rinnova il brano.
+- **Android** — Il codice di associazione è monouso e dura due minuti. La credenziale del bridge consente solo di aggiornare l’ascolto. Il bridge può inviare anche titoli di video o podcast. Una pausa o 12 secondi senza aggiornamenti fanno scomparire il brano alla lettura successiva. La scelta manuale revoca la credenziale sul server.
+- **Server** — La scadenza blocca letture e azioni. La stanza rimane in memoria fino all’arresto del processo, inclusi codice, nome, scadenza, totali e dati delle sessioni ancora presenti. Questi possono comprendere pseudonimi, credenziali, orari, indicatori di attività e ultimo brano. La pulizia degli ascolti avviene quando viene elaborata una richiesta valida a stanza aperta. Un brano scaduto può quindi essere ancora in memoria. Riavviare il server cancella lo stato delle stanze.
+- **Dispositivi** — La chiave locale può restare dopo la scadenza finché il browser non riceve la risposta di stanza chiusa o sessione invalida. Puoi cancellare i dati del sito per eliminare tutte le credenziali locali. Questo non cancella i dati già presenti sul server. Android può conservare una credenziale ormai inutilizzabile nelle preferenze dell’app. A fine prova disattiva l’invio, revoca l’accesso alle notifiche e rimuovi il collegamento USB.
+
+[Guida alle prove locali](../README.md)

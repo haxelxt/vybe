@@ -1,6 +1,6 @@
 # VYBE · La colonna sonora del posto in cui sei
 
-[Roadmap](ROADMAP.md) · [Anteprima italiana](docs/stanza-it.png) · [English preview](docs/stanza-en.png)
+[Roadmap](ROADMAP.md) · [Privacy nelle stanze](docs/privacy.md) · [Anteprima italiana](docs/stanza-it.png) · [English preview](docs/stanza-en.png)
 
 ## Avvio locale
 

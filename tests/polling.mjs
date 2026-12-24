@@ -30,3 +30,19 @@ test('una sola lettura in corso, azione prevalente anche su risposta obsoleta',a
  await pending;
  assert.deepEqual(updates,[2]);
 });
+
+test('una stanza scaduta elimina solo il proprio token e tutela una nuova sessione',()=>{
+ for(const replaced of [false,true]){
+  const key='vybe.room.ABCDEF12';
+  const data=new Map([[key,JSON.stringify({code:'ABCDEF12',token:'old'})],['vybe.room.12345678','other']]);
+  const ctx={location:{pathname:'/',search:'?room=ABCDEF12'},URLSearchParams,
+   localStorage:{getItem:k=>data.get(k),removeItem:k=>data.delete(k)},
+   document:{querySelectorAll:()=>[]},$:()=>({}),messages:{ROOM_EXPIRED:'closed'},t:k=>k};
+  runInNewContext(read('web/app.js').replace(/init\(\);\s*$/,''),ctx);
+  if(replaced)data.set(key,JSON.stringify({code:'ABCDEF12',token:'new'}));
+  ctx.report(new Error('ROOM_EXPIRED'));
+  assert.equal(data.get('vybe.room.12345678'),'other');
+  assert.equal(data.has(key),replaced);
+  if(replaced)assert.equal(JSON.parse(data.get(key)).token,'new');
+ }
+});
