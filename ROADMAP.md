@@ -9,6 +9,7 @@
 - [x] Elenco anonimo degli ascolti attivi, in italiano e inglese.
 - [x] Modifica di pseudonimo e avatar dall'app.
 - [x] Scadenza dei brani, limite alle installazioni e pulizia di quelle inattive.
+- [x] Prova nell'emulatore con un lettore finto.
 - [ ] Prova su un telefono reale: accesso alle notifiche, cambio brano, pausa, USB scollegato.
 
 ## 2 · Interazione tra persone

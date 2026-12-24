@@ -2,5 +2,6 @@
 *.log
 /android/.gradle/
 /android/build/
+/android/finto/build/
 /android/local.properties
 /android/.idea/

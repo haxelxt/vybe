@@ -12,7 +12,7 @@ VYBE vuole far incontrare persone con gli stessi gusti musicali: rileva cosa asc
 
 | Fase | Stato | Cosa c'è e cosa manca |
 |---|---|---|
-| 1. App Android e invio dei brani | Scritta, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
+| 1. App Android e invio dei brani | Provata nell'emulatore, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
 | 2. Affinità, note e dati persistenti | Da fare | Il server tiene tutto in memoria, senza storico degli ascolti né cancellazione del profilo su richiesta |
 | 3. Schermate e notifiche delle note | Da fare | Esiste solo l'elenco anonimo degli ascolti, nel browser |
 | 4. Chat | Da fare | Mancano anche blocco e segnalazione |
@@ -125,6 +125,33 @@ Apri [http://127.0.0.1:4317](http://127.0.0.1:4317). `VYBE_PORT` cambia la porta
 
 Ctrl+C arresta il server. I file in `web` sono incorporati nel programma: riavvia con `cargo run` dopo averli modificati.
 
+## Simulazione senza telefono
+
+Con Node 22 o successivo:
+
+```powershell
+node tests/simula.mjs          # demo continua, Ctrl+C per uscire
+node tests/simula.mjs 60       # demo di 60 secondi
+node tests/simula.mjs --prova  # prova automatica con esito
+```
+
+La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. La prova automatica usa un server isolato e verifica ordine, pausa, dati non validi, limite di 256 installazioni e riavvio.
+
+I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non viene eseguito. Per quello serve l'emulatore.
+
+## Emulatore Android
+
+```powershell
+node tests/emulatore.mjs          # apre l'emulatore, da usare a mano
+node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 5 minuti
+```
+
+Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubblica una sessione multimediale senza audio. Per farsi riconoscere usa l'identificativo di Deezer: in VYBE seleziona Deezer e non installarla su un telefono personale.
+
+La prova automatica usa l'app vera e controlla registrazione, permesso, cambio di brano in background, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento e revoca del permesso. Il permesso viene concesso via `adb`, non dalle impostazioni. Schermate e registri finiscono in `target/emulatore`.
+
+Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-35`, `build-tools;34.0.0`, `emulator` e `system-images;android-35;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. Il dispositivo virtuale è in `target/avd`: `cargo clean` lo elimina e lo script lo ricrea.
+
 ## Telefono Android
 
 Servono JDK 17, SDK Android 35 con `adb` e un telefono con Android 8 o successivo. Imposta `JAVA_HOME` e `ANDROID_HOME` sulle rispettive cartelle, oppure apri `android` con Android Studio.
@@ -175,7 +202,8 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 | [src/web.rs](src/web.rs) | File della pagina incorporati nel server |
 | [web](web) | Pagina In ascolto, in italiano e inglese |
 | [android/src/main](android/src/main) | App Android, in italiano e inglese |
-| [tests](tests) | Prova nel browser e confronto delle traduzioni |
+| [android/finto](android/finto) | Lettore musicale finto per l'emulatore |
+| [tests](tests) | Prova nel browser e nell'emulatore, telefoni simulati e confronto delle traduzioni |
 
 ## Verifiche
 
@@ -186,10 +214,11 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 node --test tests/strings.mjs
 node tests/browser.mjs
+node tests/simula.mjs --prova
 cd android
 .\gradlew.bat testDebugUnitTest lintDebug
 ```
 
 `CHROME_PATH` indica un altro eseguibile di Chrome. [GitHub Actions](.github/workflows/verifiche.yml) ripete le verifiche e compila l'APK a ogni push e pull request.
 
-La prova nel browser simula i telefoni via HTTP. Restano da provare su un telefono reale il permesso di accesso alle notifiche, il cambio di brano, la pausa, lo scollegamento USB e il consumo di batteria.
+La prova nell'emulatore si esegue solo in locale. Restano da verificare su un telefono reale le app musicali vere, la concessione del permesso dalle impostazioni, le limitazioni in background dei produttori e il consumo di batteria.

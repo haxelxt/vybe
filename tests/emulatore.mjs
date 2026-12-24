@@ -1,0 +1,261 @@
+// Prova l'app Android vera in un emulatore, con un lettore musicale finto e il server locale.
+//   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
+//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 5 minuti
+// Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
+import {spawn,execFileSync} from 'node:child_process';
+import {once} from 'node:events';
+import {createInterface} from 'node:readline';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+import {setTimeout as wait} from 'node:timers/promises';
+
+const option=process.argv[2];
+if(option!==undefined&&option!=='--prova'){
+ console.error('Uso: node tests/emulatore.mjs [--prova]');
+ process.exit(1);
+}
+const auto=option==='--prova';
+const windows=process.platform==='win32',exe=windows?'.exe':'';
+const tools=path.resolve('../vybe-tools'),env={...process.env};
+if(!env.ANDROID_HOME){
+ env.ANDROID_HOME=tools+'/sdk';
+ env.ANDROID_USER_HOME=tools+'/android-home';
+ env.GRADLE_USER_HOME=tools+'/gradle-home';
+}
+env.JAVA_HOME||=path.join(tools,fs.readdirSync(tools).find(name=>/^jdk-17.*\d$/.test(name)));
+env.ANDROID_SDK_ROOT=env.ANDROID_HOME;
+env.ANDROID_AVD_HOME=path.resolve('target/avd');
+const adbPath=env.ANDROID_HOME+'/platform-tools/adb'+exe;
+// Porte diverse: la prova automatica può girare mentre l'altro emulatore è aperto.
+const port=auto?5582:5580,serial='emulator-'+port;
+const adb=(...args)=>execFileSync(adbPath,['-s',serial,...args],{env,encoding:'utf8',timeout:120000,stdio:['ignore','pipe','pipe']});
+const quote=value=>"'"+String(value).replaceAll("'","'\\''")+"'";
+const shell=(...args)=>adb('shell',args.map(quote).join(' '));
+const APP='lab.vybe',LISTENER='lab.vybe/lab.vybe.Bridge';
+
+async function until(label,test,seconds=20){
+ for(const end=Date.now()+seconds*1000;;await wait(300)){
+  if(await test())return;
+  if(Date.now()>end)assert.fail('Tempo scaduto: '+label);
+ }
+}
+
+function build(){
+ execFileSync('cargo',['build','--locked','--target-dir','target/emulatore'],{stdio:'inherit'});
+ const args=['assembleDebug','--console=plain','-q'];
+ if(windows)execFileSync('cmd.exe',['/c','.\\gradlew.bat',...args],{cwd:'android',env,stdio:'inherit'});
+ else execFileSync('./gradlew',args,{cwd:'android',env,stdio:'inherit'});
+}
+
+async function startServer(port){
+ const server=spawn('target/emulatore/debug/vybe'+exe,[],
+  {env:{...process.env,VYBE_PORT:port},windowsHide:true,stdio:['ignore','pipe','inherit']});
+ const stopped=once(server,'exit');
+ const [line]=await Promise.race([once(createInterface({input:server.stdout}),'line'),stopped]);
+ const url=String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
+ if(!url)throw Error('Il server non si è avviato: la porta è già in uso?');
+ return {url,stop:async()=>{server.kill();await stopped}};
+}
+
+function createDevice(){
+ const dir=env.ANDROID_AVD_HOME+'/vybe.avd';
+ if(fs.existsSync(dir+'/config.ini'))return;
+ fs.mkdirSync(dir,{recursive:true});
+ fs.writeFileSync(env.ANDROID_AVD_HOME+'/vybe.ini',`avd.ini.encoding=UTF-8\npath=${dir}\ntarget=android-35\n`);
+ fs.writeFileSync(dir+'/config.ini',`AvdId=vybe
+avd.ini.displayname=vybe
+abi.type=x86_64
+hw.cpu.arch=x86_64
+hw.cpu.ncore=4
+hw.ramSize=2048
+hw.lcd.width=1080
+hw.lcd.height=2280
+hw.lcd.density=420
+hw.keyboard=yes
+hw.mainKeys=no
+hw.gpu.enabled=yes
+hw.gpu.mode=auto
+disk.dataPartition.size=2G
+image.sysdir.1=system-images/android-35/default/x86_64/
+tag.id=default
+`);
+}
+
+async function startEmulator(){
+ createDevice();
+ execFileSync(adbPath,['start-server'],{env,stdio:'ignore'});
+ const log=fs.openSync('target/emulatore/emulatore-'+port+'.log','w');
+ const child=spawn(env.ANDROID_HOME+'/emulator/emulator'+exe,['-avd','vybe','-port',String(port),'-no-snapshot','-no-boot-anim',
+  '-no-audio','-no-metrics',...(auto?['-no-window','-read-only']:[])],{env,stdio:['ignore',log,log]});
+ let running=true;
+ const closed=once(child,'exit').then(()=>{running=false});
+ const stop=async()=>{
+  if(running){try{adb('emu','kill')}catch{child.kill()}}
+  await closed;
+ };
+ try{
+  await until('avvio di Android',()=>{
+   assert.ok(running,'L’emulatore si è chiuso: vedi target/emulatore/emulatore-'+port+'.log');
+   try{return shell('getprop','sys.boot_completed').trim()==='1'&&shell('pm','path','android').includes('package:')}catch{return false}
+  },240);
+ }catch(error){await stop();throw error}
+ return {closed,stop};
+}
+
+function install(url){
+ for(const apk of ['android/build/outputs/apk/debug/vybe-debug.apk','android/finto/build/outputs/apk/debug/finto-debug.apk'])
+  adb('install','-r',apk);
+ connect(url);
+}
+const connect=url=>adb('reverse','tcp:4317','tcp:'+new URL(url).port);
+const openApp=()=>shell('am','start','-W','-n','lab.vybe/.Setup');
+
+// Comanda il lettore finto, che va in primo piano e lascia VYBE in background.
+function player(song,playing=true){
+ const extras=song?['--es','title',song.title,'--es','artist',song.artist,'--es','genre',song.genre||'']:[];
+ shell('am','start','-W','-n','deezer.android.app/lab.vybe.finto.Lettore',...extras,'--ez','playing',playing);
+}
+
+function nodes(){
+ let xml='';
+ try{
+  shell('uiautomator','dump','/data/local/tmp/ui.xml');
+  xml=shell('cat','/data/local/tmp/ui.xml');
+ }catch{} // Schermata in movimento: chi chiama riprova.
+ const plain=s=>s.replace(/&#(\d+);/g,(_,n)=>String.fromCodePoint(n)).replaceAll('&quot;','"').replaceAll('&lt;','<').replaceAll('&gt;','>').replaceAll('&amp;','&');
+ return Array.from(xml.matchAll(/<node ([^>]*)>/g),([,raw])=>{
+  const node=Object.fromEntries(Array.from(raw.matchAll(/([\w-]+)="([^"]*)"/g),m=>[m[1],plain(m[2])]));
+  const [x1,y1,x2,y2]=node.bounds.match(/\d+/g).map(Number);
+  return {...node,x:Math.round((x1+x2)/2),y:Math.round((y1+y2)/2),visible:y2-y1>40};
+ });
+}
+const find=label=>nodes().find(n=>n.visible&&(n.text===label||n['content-desc']===label||n.hint===label));
+
+// Cerca verso il basso, poi verso l'alto.
+async function tap(label){
+ for(let n=0;n<14;n++){
+  const node=find(label);
+  if(node){shell('input','tap',node.x,node.y);await wait(400);return}
+  const [from,to]=n<7?[1300,700]:[700,1300];
+  shell('input','swipe',540,from,540,to,300);
+  await wait(300);
+ }
+ assert.fail('Non trovo sullo schermo: '+label);
+}
+
+function strings(){
+ const xml=fs.readFileSync('android/src/main/res/values/strings.xml','utf8');
+ return Object.fromEntries(Array.from(xml.matchAll(/<string name="([^"]+)">([^<]*)</g),m=>[m[1],m[2]]));
+}
+
+async function check(server){
+ const t=strings();
+ const live=async()=>(await fetch(server.url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
+ const shows=async(song,seconds)=>until(song?'brano '+song.title:'elenco vuoto',async()=>{
+  const list=await live();
+  return song?list.length===1&&list[0].title===song.title&&list[0].artist===song.artist&&list[0].avatar===2:list.length===0;
+ },seconds);
+ const step=async(label,action)=>{
+  const start=Date.now();
+  await action();
+  console.log(`✔ ${label} (${Math.round((Date.now()-start)/1000)} s)`);
+ };
+ const one={title:'Midnight City',artist:'M83'},two={title:'La cura è "L\'amore" & altro',artist:'Björk'};
+ try{
+  shell('settings','put','secure','show_ime_with_hard_keyboard','0');
+  await step('senza permesso la condivisione non parte',async()=>{
+   openApp();
+   await tap(t.adult);
+   await tap(t.name);
+   shell('input','text','Echo');
+   await tap(t.avatar_2);
+   await tap('Deezer');
+   await tap(t.enable);
+   assert.ok(find(t.enable),'La registrazione è proseguita senza permesso');
+   player(one);
+   await wait(2000);
+   assert.deepEqual(await live(),[]);
+  });
+  await step('con il permesso il brano arriva al server',async()=>{
+   shell('cmd','notification','allow_listener',LISTENER);
+   openApp();
+   await until('permesso attivo',async()=>!!find(t.connected)||(shell('input','swipe',540,1300,540,700,300),false));
+   await tap(t.enable);
+   await shows(one);
+   fs.writeFileSync('target/emulatore/vybe.png',execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
+  });
+  await step('cambio di brano con VYBE in background',async()=>{player(two);await shows(two)});
+  await step('il podcast non viene condiviso',async()=>{player({title:'Notizie',artist:'Radio',genre:'Podcast'});await shows(null)});
+  await step('pausa e ripresa dal lettore',async()=>{
+   player(one);await shows(one);
+   player(null,false);await shows(null);
+   player(null,true);await shows(one);
+  });
+  await step('dopo 110 secondi il brano è ancora visibile',async()=>{
+   for(const end=Date.now()+110000;Date.now()<end;await wait(2000))assert.equal((await live())[0]?.title,one.title);
+  });
+  await step('processo terminato: Android riavvia l’ascolto con la stessa identità',async()=>{
+   const pid=shell('pidof',APP).trim();
+   shell('run-as',APP,'kill','-9',pid);
+   await until('riavvio del processo',()=>{try{const now=shell('pidof',APP).trim();return now&&now!==pid}catch{return false}},60);
+   player(two);
+   await shows(two,60);
+  });
+  await step('USB scollegato: il brano scade, poi torna da solo',async()=>{
+   // Rimuovere l'inoltro non chiude le connessioni già aperte: serve interrompere adb, come staccando il cavo.
+   adb('reverse','--remove','tcp:4317');
+   adb('reconnect');
+   await until('ritorno di adb',()=>{try{return shell('echo','ok').trim()==='ok'}catch{return false}},60);
+   assert.equal(adb('reverse','--list').trim(),'');
+   player(one);
+   await wait(3000);
+   assert.equal((await live())[0]?.title,two.title);
+   await shows(null,110);
+   connect(server.url);
+   await shows(one,30);
+  });
+  await step('pausa e ripresa da VYBE',async()=>{
+   openApp();
+   await tap(t.pause);await shows(null);
+   await tap(t.resume);await shows(one);
+  });
+  await step('app musicale deselezionata',async()=>{
+   await tap('Deezer');await shows(null);
+   await tap('Deezer');await tap(t.resume);await shows(one);
+  });
+  await step('permesso revocato',async()=>{
+   shell('cmd','notification','disallow_listener',LISTENER);
+   await shows(null);
+  });
+  console.log('Prova superata');
+ }catch(error){
+  try{
+   fs.writeFileSync('target/emulatore/errore.png',execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
+   fs.writeFileSync('target/emulatore/errore.log',execFileSync(adbPath,['-s',serial,'logcat','-d','-t','2000'],{env,maxBuffer:1<<26}));
+   console.error('Schermata e registro in target/emulatore');
+  }catch{}
+  throw error;
+ }
+}
+
+build();
+// A mano si può usare un server già avviato, per esempio insieme a simula.mjs.
+const local='http://127.0.0.1:'+(process.env.VYBE_PORT||'4317');
+const ready=!auto&&await fetch(local+'/api/live',{signal:AbortSignal.timeout(2500)}).then(r=>r.ok,()=>false);
+const server=ready?{url:local,stop:async()=>{}}:await startServer(auto?'0':new URL(local).port);
+let emulator;
+try{
+ console.log('Avvio dell’emulatore…');
+ emulator=await startEmulator();
+ install(server.url);
+ if(auto)await check(server);
+ else{
+  openApp();
+  console.log(`Pagina: ${server.url}\nNell’emulatore: configura VYBE scegliendo Deezer, poi apri "Lettore finto".\nChiudi la finestra dell’emulatore o premi Ctrl+C per uscire.`);
+  await Promise.race([emulator.closed,once(process,'SIGINT')]);
+ }
+}finally{
+ await emulator?.stop();
+ await server.stop();
+}
