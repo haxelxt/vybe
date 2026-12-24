@@ -25,6 +25,8 @@ function reset(key){
  lastList=null;
  document.querySelectorAll('dialog').forEach(d=>d.close());
  $('#link').hidden=true;
+ $('#list').replaceChildren();
+ $('#detail div').replaceChildren();
  $('#totals').open=false;
  document.querySelectorAll('#totals dd').forEach(el=>el.textContent='');
  $('#room').hidden=true;
@@ -34,6 +36,7 @@ function reset(key){
 function report(error){
  const key=Object.hasOwn(messages,error.message)?error.message:'network';
  if(session && ['ROOM_EXPIRED','INVALID_SESSION'].includes(key))return reset(key);
+ if($('#detail').open)$('#detail').close();
  if($('#editor').open)$('#editor [role=alert]').textContent=t(key);
  else statusText(key);
 }
@@ -63,6 +66,42 @@ function track(song){
  box.lastChild.textContent=song.artist;
  return box;
 }
+function listener(song){
+ const label=document.createElement('span');
+ label.className='listener';
+ label.innerHTML=avatar(parseInt(song.ref.slice(0,4),16)%7);
+ if(song.nickname)label.append(song.nickname);
+ else {
+  const anonymous=document.createElement('span');
+  anonymous.className='sr';
+  anonymous.textContent=t('anonymous');
+  label.append(anonymous);
+ }
+ return label;
+}
+function noteButton(song,expanded=false){
+ const button=document.createElement('button');
+ const label=t(song.noted?'withdraw':'send');
+ button.className='note';
+ button.setAttribute('aria-label',label+' · '+song.title+' · '+song.artist);
+ button.setAttribute('aria-pressed',song.noted);
+ button.title=label;
+ button.innerHTML='<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M10 17V4l11-2v5l-8 1.5V17c0 3-2.7 5-6 5-2.5 0-4-1.3-4-3.2S5 15 8 15c.8 0 1.5.1 2 .3Z"/></svg>';
+ if(expanded)button.append(label);
+ button.onclick=()=>action(async()=>{
+  const result=await api('listens/'+song.ref+'/note',song.noted?'DELETE':'PUT');
+  render(result);
+  const scope=$('#detail').open?$('#detail'):$('article[data-ref="'+song.ref+'"]');
+  scope?.querySelector('.note')?.focus({preventScroll:true});
+ });
+ return button;
+}
+function showDetail(song){
+ const detail=$('#detail div');
+ detail.innerHTML=cover(song.cover);
+ detail.append(track(song),listener(song),noteButton(song,true));
+ $('#detail').dataset.ref=song.ref;
+}
 function render(data){
  view=data;
  if($('#status').textContent===t('network'))statusText('');
@@ -74,27 +113,34 @@ function render(data){
  $('#invite').hidden=lab;
  $('#totals').hidden=!data.totals;
  if(data.totals){
-  for(const key of ['participants','sharers','returns']){
+  for(const key of ['participants','sharers','senders','returns']){
    $('#'+key).textContent=data.totals[key].toLocaleString(lang);
   }
  }
  const state=JSON.stringify([data.songs,data.me]);
  if(state===lastList)return;
  lastList=state;
+ $('#received').textContent=t('received')+' · '+data.me.received.toLocaleString(lang);
+ if($('#detail').open){
+  const selected=data.songs.find(song=>song.ref===$('#detail').dataset.ref);
+  if(selected)showDetail(selected);
+  else $('#detail').close();
+ }
  const list=$('#list');
  list.textContent=data.songs.length?'':t('empty');
  for(const song of data.songs){
   const row=document.createElement('article');
   const button=document.createElement('button');
   button.innerHTML=cover(song.cover);
-  button.append(track(song));
+  const info=track(song);
+  info.append(listener(song));
+  button.append(info);
   button.onclick=()=>{
-   const detail=$('#detail div');
-   detail.innerHTML=cover(song.cover);
-   detail.append(track(song));
+   showDetail(song);
    $('#detail').showModal();
   };
-  row.append(button);
+  row.dataset.ref=song.ref;
+  row.append(button,noteButton(song));
   list.append(row);
  }
  const {song,automatic}=data.me;

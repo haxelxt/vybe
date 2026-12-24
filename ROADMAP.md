@@ -16,10 +16,10 @@ VYBE raccoglie la colonna sonora di una stanza temporanea. Ogni fase ha test, un
 
 ## 2 · Prima la canzone, poi la persona
 
-- [ ] Avatar anonimo e riferimento casuale per singolo ascolto.
-- [ ] Note e rivelazione dei nomi soltanto dopo reciprocità, valida fino alla chiusura.
-- [ ] Test sulle risposte API per escludere nomi e identificatori stabili degli altri partecipanti.
-- [ ] Conteggio aggregato dei partecipanti che inviano almeno una nota.
+- [x] Avatar anonimo e riferimento casuale per singolo ascolto.
+- [x] Note e rivelazione dei nomi soltanto dopo reciprocità, valida fino alla chiusura.
+- [x] Test sulle risposte API per escludere nomi e identificatori stabili degli altri partecipanti.
+- [x] Conteggio aggregato dei partecipanti che inviano almeno una nota.
 
 ## 3 · Le mie scoperte
 

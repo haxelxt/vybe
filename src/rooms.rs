@@ -7,7 +7,7 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -45,6 +45,11 @@ pub struct Song {
 #[derive(Default)]
 pub struct Member {
     pub name: String,
+    internal: String,
+    listen: String,
+    notes: HashSet<String>,
+    earlier: HashSet<String>,
+    sent: bool,
     song: Option<Song>,
     pairing: Option<(String, Instant)>,
     bridge: Option<String>,
@@ -59,10 +64,36 @@ impl Member {
     pub fn new(name: String, song: Option<Song>) -> Self {
         Self {
             name,
+            internal: random::<16>(),
+            listen: random::<16>(),
             song,
             ..Self::default()
         }
     }
+    fn change(&mut self, song: Option<Song>) {
+        if self.song != song {
+            self.earlier.extend(self.notes.drain());
+            self.listen = random::<16>();
+            self.song = song;
+        }
+    }
+
+    fn received_from(&self, sender: &str) -> bool {
+        self.notes.contains(sender) || self.earlier.contains(sender)
+    }
+
+    fn public_listen(&self, viewer: &Member, revealed: bool) -> Option<Value> {
+        let song = self.song.as_ref()?;
+        let mut item = json!({
+            "title":song.title, "artist":song.artist, "cover":song.cover,
+            "ref":self.listen, "noted":self.notes.contains(&viewer.internal)
+        });
+        if revealed {
+            item["nickname"] = json!(self.name);
+        }
+        Some(item)
+    }
+
     fn manual(&mut self) {
         self.pairing = None;
         self.bridge = None;
@@ -76,11 +107,43 @@ struct Room {
     participants: usize,
     sharers: usize,
     returns: usize,
+    senders: usize,
+    revealed: HashSet<(String, String)>,
     deadline: Instant,
     expires: u64,
     members: HashMap<String, Member>,
 }
+fn pair_key(a: &str, b: &str) -> (String, String) {
+    (a.min(b).to_owned(), a.max(b).to_owned())
+}
 impl Room {
+    fn note(&mut self, key: &str, listen: &str, send: bool) -> Result<(), Error> {
+        let target = self
+            .members
+            .iter()
+            .find(|(k, m)| k.as_str() != key && m.song.is_some() && m.listen == listen)
+            .map(|(k, _)| k.clone())
+            .ok_or((StatusCode::CONFLICT, "LISTEN_CHANGED"))?;
+        let recipient = self.members[&target].internal.clone();
+        let me = self.members.get_mut(key).unwrap();
+        if send && !me.sent {
+            me.sent = true;
+            self.senders += 1;
+        }
+        let sender = me.internal.clone();
+        let reciprocal = me.received_from(&recipient);
+        let other = self.members.get_mut(&target).unwrap();
+        if send {
+            other.notes.insert(sender.clone());
+            if reciprocal {
+                self.revealed.insert(pair_key(&sender, &recipient));
+            }
+        } else {
+            other.notes.remove(&sender);
+        }
+        Ok(())
+    }
+
     fn open(&self) -> Result<(), Error> {
         if Instant::now() >= self.deadline {
             Err(CLOSED)
@@ -132,6 +195,8 @@ fn create(state: Shared, input: Create, lab: bool) -> Reply {
         participants: 0,
         sharers: 0,
         returns: 0,
+        senders: 0,
+        revealed: HashSet::new(),
         deadline: Instant::now() + duration,
         expires: (SystemTime::now() + duration)
             .duration_since(UNIX_EPOCH)
@@ -173,7 +238,7 @@ async fn pair(State(state): State<Shared>, Json(input): Json<Pair>) -> Reply {
                 return Err(CLOSED);
             }
             member.pairing = None;
-            member.song = None;
+            member.change(None);
             member.last_update = None;
             member.bridge = Some(random::<32>());
             return Ok(Json(json!({"token":member.bridge})));
@@ -186,6 +251,7 @@ enum Action {
     Reopen,
     Leave,
     Link,
+    Note(String, bool),
     Manual(Option<Song>),
     Playback(Option<Song>),
 }
@@ -229,13 +295,14 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
             MANUAL_TTL
         };
         if m.last_update.is_some_and(|t| t.elapsed() >= ttl) {
-            m.song = None;
+            m.change(None);
             m.last_update = None;
         }
     }
     let me = room.members.get_mut(&key).unwrap();
     match action {
         Action::View => {}
+        Action::Note(listen, send) => room.note(&key, &listen, send)?,
         Action::Reopen => {
             if !me.reopened
                 && me
@@ -281,7 +348,7 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
                 room.last_order += 1;
                 me.order = room.last_order;
             }
-            me.song = song;
+            me.change(song);
             if phone {
                 return Ok(Json(json!({})));
             }
@@ -292,13 +359,16 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
         .members
         .iter()
         .filter(|(k, _)| **k != key)
-        .filter_map(|(_, m)| m.song.as_ref().map(|song| (m.order, song)))
+        .filter_map(|(_, m)| {
+            let revealed = room.revealed.contains(&pair_key(&me.internal, &m.internal));
+            m.public_listen(me, revealed).map(|item| (m.order, item))
+        })
         .collect();
     active.sort_unstable_by_key(|(order, _)| *order);
     let songs: Vec<_> = active.into_iter().map(|(_, song)| song).collect();
     let mut view = json!({
         "code": code, "name": room.name, "lab": room.lab, "expires": room.expires,
-        "me": {"nickname": me.name, "song": me.song, "automatic": me.bridge.is_some(),
+        "me": {"received": me.notes.len(), "song": me.song, "automatic": me.bridge.is_some(),
                "pairing": me.pairing.as_ref().is_some_and(|(_,until)|Instant::now()<*until)},
         "songs": songs
     });
@@ -306,7 +376,7 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
         view["totals"] = json!({
             "participants":room.participants,
             "sharers":room.sharers,
-            "returns":room.returns
+            "returns":room.returns,"senders":room.senders
         });
     }
     Ok(Json(view))
@@ -318,6 +388,11 @@ pub fn routes() -> Router {
         .route("/api/lab", post(|State(s), Json(i)| async move { create(s, i, true) }))
         .route("/api/rooms/{code}/join", post(join))
         .route("/api/room", get(|State(s), h: HeaderMap| async move { run(s, h, Action::View) }))
+        .route("/api/listens/{listen}/note",put(|State(s),h:HeaderMap,Path(listen)|async move{
+            run(s,h,Action::Note(listen,true))
+        }).delete(|State(s),h:HeaderMap,Path(listen)|async move{
+            run(s,h,Action::Note(listen,false))
+        }))
         .route("/api/me/reopen", post(|State(s), h: HeaderMap| async move { run(s, h, Action::Reopen) }))
         .route("/api/me/leave", post(|State(s), h: HeaderMap| async move { run(s, h, Action::Leave) }))
         .route("/api/me/song", put(|State(s), h: HeaderMap, Json(song)| async move {
@@ -397,17 +472,69 @@ mod tests {
         share(&b, "First");
         share(&a, "Second");
         share(&b, "First");
-        let first = json!({"title":"First","artist":"The xx","cover":2});
-        let second = json!({"title":"Second","artist":"The xx","cover":2});
-        for _ in 0..3 {
-            assert_eq!(list(), json!([first, second]));
-        }
+        let initial = list();
+        assert_eq!(initial[0]["title"], "First");
+        assert_eq!(initial[1]["title"], "Second");
+        assert_eq!(list(), initial);
         share(&b, "Third");
-        assert_eq!(
-            list(),
-            json!([second,{"title":"Third","artist":"The xx","cover":2}])
-        );
+        let changed = list();
+        assert_eq!(changed[0], initial[1]);
+        assert_eq!(changed[1]["title"], "Third");
+        assert_ne!(changed[1]["ref"], initial[0]["ref"]);
     }
+    #[tokio::test]
+    async fn anonimato_e_reciprocita_tra_ascolti_diversi() {
+        let (s, code, ada) = setup();
+        let Json(b) = join(
+            State(s.clone()),
+            Path(code.clone()),
+            Json(Join {
+                nickname: "Bob".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let mut bob = HeaderMap::new();
+        bob.insert(
+            "authorization",
+            format!("Bearer {}", b["token"].as_str().unwrap())
+                .parse()
+                .unwrap(),
+        );
+        let act = |h: &HeaderMap, a| run(s.clone(), h.clone(), a).unwrap().0;
+        act(&ada, Action::Manual(Some(song())));
+        let before = act(&bob, Action::Manual(Some(song())));
+        let listen = before["songs"][0]["ref"].as_str().unwrap().to_owned();
+        assert_eq!(
+            before["songs"][0],
+            json!({
+                "title":"Intro","artist":"The xx","cover":2,"ref":listen,"noted":false
+            })
+        );
+        let sent = act(&bob, Action::Note(listen, true));
+        let received = act(&ada, Action::View);
+        for response in [&before, &sent, &received] {
+            let text = response.to_string();
+            assert!(!text.contains("Ada") && !text.contains("Bob"));
+            for (token, m) in &s.lock().unwrap()[&code].members {
+                assert!(!text.contains(token) && !text.contains(&m.internal));
+            }
+        }
+        let other = received["songs"][0]["ref"].as_str().unwrap().to_owned();
+        act(&ada, Action::Manual(None));
+        act(&ada, Action::Manual(Some(song())));
+        let renewed = act(&bob, Action::View);
+        assert_ne!(renewed["songs"][0]["ref"], before["songs"][0]["ref"]);
+        assert_eq!(renewed["songs"][0]["noted"], false);
+        assert!(renewed["songs"][0].get("nickname").is_none());
+        let mutual = act(&ada, Action::Note(other.clone(), true));
+        assert_eq!(mutual["songs"][0]["nickname"], "Bob");
+        act(&ada, Action::Note(other, false));
+        assert_eq!(act(&bob, Action::Reopen)["songs"][0]["nickname"], "Ada");
+        s.lock().unwrap().get_mut(&code).unwrap().deadline = Instant::now();
+        assert_eq!(run(s, bob, Action::View).unwrap_err(), CLOSED);
+    }
+
     #[test]
     fn durata_manuale_e_rinnovo_esplicito() {
         let (s, code, h) = setup();
@@ -449,6 +576,7 @@ mod tests {
         s.lock().unwrap().get_mut(&code).unwrap().deadline = Instant::now();
         for action in [
             Action::View,
+            Action::Note("old".into(), true),
             Action::Reopen,
             Action::Leave,
             Action::Link,
@@ -503,7 +631,7 @@ mod tests {
         }
         assert_eq!(
             act(Action::View)["totals"],
-            json!({"participants":1,"sharers":1,"returns":1})
+            json!({"participants":1,"sharers":1,"returns":1,"senders":0})
         );
         act(Action::Leave);
         let rooms = s.lock().unwrap();

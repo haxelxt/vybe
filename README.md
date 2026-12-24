@@ -1,6 +1,6 @@
 # VYBE · La colonna sonora del posto in cui sei
 
-[Roadmap](ROADMAP.md) · [Privacy nelle stanze](docs/privacy.md) · [Anteprima italiana](docs/stanza-it.png) · [English preview](docs/stanza-en.png)
+[Roadmap](ROADMAP.md) · [Privacy nelle stanze](docs/privacy.md) · [Anteprima italiana](docs/stanza-it.png) · [English preview](docs/stanza-en.png) · [Dopo la reciprocità](docs/reciprocita-it.png)
 
 ## Avvio locale
 
@@ -15,13 +15,22 @@ Con Rust stabile esegui `cargo run --locked` dalla cartella vybe. Puoi aggiunger
 
 Il [laboratorio](http://127.0.0.1:4317/lab) crea una stanza di prova isolata con sette profili simulati. I vecchi documenti su radar e distanze descrivono il prototipo precedente.
 
+## Prima la canzone, poi la persona
+
+1. Condividi un brano in ciascuna delle due finestre. Ogni riga mostra copertina, titolo, artista e un avatar anonimo scelto per quell’ascolto.
+2. Invia una nota dalla riga o dal dettaglio. Il pulsante rosa pieno indica una nota inviata. Nell’altra finestra aumenta il conteggio sul brano personale. Il nome resta nascosto.
+3. Dall’altra finestra invia una nota al primo partecipante. Solo voi due vedrete i rispettivi pseudonimi accanto agli ascolti. Una terza finestra con un profilo diverso continuerà a vedere gli avatar anonimi.
+4. Tocca nuovamente la nota per ritirarla. Prima della reciprocità il ritiro annulla quel gesto. Dopo lo scambio, i nomi restano visibili tra le due sessioni fino alla chiusura, anche cambiando brano o ritirando le note. Uscire esplicitamente termina la sessione.
+
+Ogni ascolto riceve al massimo una nota da ogni mittente. Al cambio di brano il contatore riparte da zero e il vecchio pulsante non può agire sul nuovo ascolto. Le note già inviate e non ritirate continuano a valere per la reciprocità nella stanza. La raccolta personale arriverà nella fase 3.
+
 ## Sessione e dati
 
 Il server emette un token casuale di 256 bit. Il browser lo conserva in localStorage, separatamente per ogni codice stanza (sessionStorage nel laboratorio) e lo invia nell’intestazione Authorization. Il link contiene solo il codice della stanza. Chiunque abbia il codice e accesso al server locale può entrare. Usa dati di prova e mantieni il servizio su localhost.
 
 Riapri il link o reinserisci il codice nello stesso profilo e sulla stessa origine per riprendere la sessione dopo la chiusura della scheda. Le schede dello stesso profilo condividono la sessione della stanza. **Esci** cancella solo la credenziale di quella stanza. La chiusura di tutte le finestre private può cancellare i dati della navigazione privata. Un brano manuale resta visibile per 15 minuti dall’ultimo salvataggio, al massimo fino alla chiusura della stanza. Salvare di nuovo rinnova la durata. Le letture automatiche e le riaperture non la prolungano. Le stanze scadute restano in memoria fino al riavvio.
 
-Durante la serata solo la sessione che ha creato la stanza può aprire **Totali della stanza**. Il totale dei partecipanti include il creatore e chi è uscito. Un nuovo ingresso dopo **Esci** conta di nuovo e non restituisce il ruolo di creatore. Le riaperture con la stessa sessione non duplicano i partecipanti. Gli altri due contatori registrano una volta per sessione la prima condivisione e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Le letture periodiche non contano come ritorni. Nessuna esportazione di dati personali.
+Durante la serata solo la sessione che ha creato la stanza può aprire **Totali della stanza**. Il totale dei partecipanti include il creatore e chi è uscito. Un nuovo ingresso dopo **Esci** conta di nuovo e non restituisce il ruolo di creatore. Le riaperture con la stessa sessione non duplicano i partecipanti. Gli altri tre contatori registrano una volta per sessione la prima condivisione, la prima nota inviata e il ritorno dopo almeno 30 minuti dall’ingresso (ricarica o ritorno in primo piano). Le letture periodiche non contano come ritorni. Nessuna esportazione di dati personali.
 
 ## Android via USB
 

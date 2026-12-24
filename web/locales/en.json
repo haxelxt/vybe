@@ -47,5 +47,12 @@
   "network": "Server unavailable. Try again.",
   "INVALID_HOST": "Invalid host.",
   "NOT_FOUND": "Resource not found.",
-  "INVALID_PAIR": "Invalid pairing code."
+  "INVALID_PAIR": "Invalid pairing code.",
+  "senders": "Sent a note",
+  "anonymous": "Anonymous listener",
+  "send": "Send a note",
+  "withdraw": "Withdraw note",
+  "received": "Notes on your track",
+  "mutual": "Exchange notes to see each other’s names until the room closes.",
+  "LISTEN_CHANGED": "This track is no longer shared."
 }

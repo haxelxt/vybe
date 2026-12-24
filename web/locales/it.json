@@ -47,5 +47,12 @@
   "network": "Server non raggiungibile. Riprova.",
   "INVALID_HOST": "Indirizzo non valido.",
   "NOT_FOUND": "Risorsa non trovata.",
-  "INVALID_PAIR": "Codice di associazione non valido."
+  "INVALID_PAIR": "Codice di associazione non valido.",
+  "senders": "Hanno inviato una nota",
+  "anonymous": "Ascoltatore anonimo",
+  "send": "Invia una nota",
+  "withdraw": "Ritira la nota",
+  "received": "Note sul tuo brano",
+  "mutual": "Se vi scambiate una nota, vedrete i vostri nomi fino alla chiusura della stanza.",
+  "LISTEN_CHANGED": "Questo brano non è più condiviso."
 }
