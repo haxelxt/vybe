@@ -10,7 +10,7 @@ Con Rust stabile esegui `cargo run --locked` dalla cartella vybe. Puoi aggiunger
 
 1. Inserisci uno pseudonimo, scegli **Crea una stanza**, scrivi il nome e indica la durata in minuti (15–1440). Chi crea entra subito.
 2. Copia il link di invito e incollalo in una finestra privata o in un secondo profilo del browser. In alternativa, nello stesso secondo profilo apri la home e inserisci il codice di otto caratteri. Scegli un altro pseudonimo. Il link funziona solo dove è raggiungibile lo stesso localhost.
-3. Nella barra inferiore scegli **Condividi un brano**, inserisci titolo e artista e scegli una copertina. Nell’altra finestra tocca il brano per il dettaglio. La condivisione riguarda i metadati, senza riproduzione audio.
+3. Nella barra inferiore scegli **Condividi un brano**, inserisci titolo e artista e scegli una copertina. Nell’altra finestra tocca il brano per il dettaglio. I nuovi ascolti compaiono in fondo. Il rinnovo dello stesso brano mantiene la posizione. La condivisione riguarda i metadati, senza riproduzione audio.
 4. Per ritirare il brano usa **Interrompi condivisione**. **Esci** invalida la sessione e il collegamento al telefono. Alla scadenza il server rifiuta ingressi e azioni. La scheda visibile aggiorna la vista ogni 1,25 secondi con timeout di 8 secondi.
 
 Il [laboratorio](http://127.0.0.1:4317/lab) crea una stanza di prova isolata con sette profili simulati. I vecchi documenti su radar e distanze descrivono il prototipo precedente.

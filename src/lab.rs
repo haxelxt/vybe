@@ -13,16 +13,15 @@ pub fn seed(members: &mut HashMap<String, Member>) {
     ];
 
     for (i, (title, artist)) in songs.into_iter().enumerate() {
-        members.insert(
-            format!("lab-{i}"),
-            Member::new(
-                NAMES[i].into(),
-                Some(Song {
-                    title: title.into(),
-                    artist: artist.into(),
-                    cover: i as u8,
-                }),
-            ),
+        let mut member = Member::new(
+            NAMES[i].into(),
+            Some(Song {
+                title: title.into(),
+                artist: artist.into(),
+                cover: i as u8,
+            }),
         );
+        member.order = i as u64 + 1;
+        members.insert(format!("lab-{i}"), member);
     }
 }

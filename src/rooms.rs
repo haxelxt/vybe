@@ -49,6 +49,7 @@ pub struct Member {
     pairing: Option<(String, Instant)>,
     bridge: Option<String>,
     last_update: Option<Instant>,
+    pub order: u64,
     shared: bool,
     joined: Option<Instant>,
     reopened: bool,
@@ -70,6 +71,7 @@ impl Member {
 struct Room {
     name: String,
     lab: bool,
+    last_order: u64,
     sharers: usize,
     returns: usize,
     deadline: Instant,
@@ -122,6 +124,7 @@ fn create(state: Shared, input: Create, lab: bool) -> Reply {
     let mut room = Room {
         name: field(input.name)?,
         lab,
+        last_order: 0,
         sharers: 0,
         returns: 0,
         deadline: Instant::now() + duration,
@@ -133,6 +136,7 @@ fn create(state: Shared, input: Create, lab: bool) -> Reply {
     };
     if lab {
         crate::lab::seed(&mut room.members);
+        room.last_order = room.members.len() as u64;
     }
     let response = room.enter(&code, input.nickname)?;
     rooms.insert(code, room);
@@ -267,6 +271,11 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
                 room.sharers += 1;
                 me.shared = true;
             }
+            // I rinnovi dello stesso ascolto mantengono la posizione.
+            if song.is_some() && me.song != song {
+                room.last_order += 1;
+                me.order = room.last_order;
+            }
             me.song = song;
             if phone {
                 return Ok(Json(json!({})));
@@ -274,12 +283,14 @@ fn run(state: Shared, headers: HeaderMap, action: Action) -> Reply {
         }
     }
     let me = &room.members[&key];
-    let songs: Vec<_> = room
+    let mut active: Vec<_> = room
         .members
         .iter()
         .filter(|(k, _)| **k != key)
-        .filter_map(|(_, m)| m.song.as_ref())
+        .filter_map(|(_, m)| m.song.as_ref().map(|song| (m.order, song)))
         .collect();
+    active.sort_unstable_by_key(|(order, _)| *order);
+    let songs: Vec<_> = active.into_iter().map(|(_, song)| song).collect();
     Ok(Json(json!({
         "code": code, "name": room.name, "lab": room.lab, "expires": room.expires,
         "me": {"nickname": me.name, "song": me.song, "automatic": me.bridge.is_some(),
@@ -338,6 +349,51 @@ mod tests {
             artist: "The xx".into(),
             cover: 2,
         }
+    }
+    #[tokio::test]
+    async fn ordine_senza_identificatori() {
+        let (s, code, viewer) = setup();
+        let join_user = |name: &str| {
+            join(
+                State(s.clone()),
+                Path(code.clone()),
+                Json(Join {
+                    nickname: name.into(),
+                }),
+            )
+        };
+        let a = join_user("A").await.unwrap().0;
+        let b = join_user("B").await.unwrap().0;
+        let share = |user: &Value, title: &str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "authorization",
+                format!("Bearer {}", user["token"].as_str().unwrap())
+                    .parse()
+                    .unwrap(),
+            );
+            let track = Song {
+                title: title.into(),
+                ..song()
+            };
+            run(s.clone(), headers, Action::Manual(Some(track)))
+                .unwrap()
+                .0
+        };
+        let list = || run(s.clone(), viewer.clone(), Action::View).unwrap().0["songs"].clone();
+        share(&b, "First");
+        share(&a, "Second");
+        share(&b, "First");
+        let first = json!({"title":"First","artist":"The xx","cover":2});
+        let second = json!({"title":"Second","artist":"The xx","cover":2});
+        for _ in 0..3 {
+            assert_eq!(list(), json!([first, second]));
+        }
+        share(&b, "Third");
+        assert_eq!(
+            list(),
+            json!([second,{"title":"Third","artist":"The xx","cover":2}])
+        );
     }
     #[test]
     fn durata_manuale_e_rinnovo_esplicito() {
