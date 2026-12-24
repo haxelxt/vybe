@@ -17,13 +17,12 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.function.IntConsumer;
 
-/** People in range and the notes exchanged with them. Runs only while a screen is watching. */
+/** People in range and the notes exchanged with them. Fast while a screen is watching,
+ *  slow and without the position while VYBE shares in the background. */
 final class Around {
     enum Match { NONE, RECENT, ARTIST, SONG }
 
@@ -32,17 +31,16 @@ final class Around {
     record Chat(long id, int avatar, String name, long total, List<Message> messages) {
         boolean open() { return name != null; }
         Message last() { return messages.get(messages.size() - 1); }
-        boolean unread() { return !last().mine() && total > seen.getOrDefault(id, 0L); }
+        boolean unread() { return Notices.unread(app, this); }
     }
 
     enum State { LOADING, READY, FAILED }
 
     static final int NOTE_LIMIT = 280;
-    private static final int EVERY = 3000;
+    private static final int EVERY = 3000, QUIET = 30000;
     private static final float PRECISE = 100;
     private static final long FRESH = 2 * 60 * 1_000_000_000L, SETTLED = 10 * 1_000_000_000L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final Map<Long, Long> seen = new HashMap<>();
 
     private static State state = State.LOADING;
     private static boolean visible;
@@ -50,6 +48,7 @@ final class Around {
     private static List<Chat> chats = List.of();
     private static Context app;
     private static Runnable observer;
+    private static boolean quiet;
     private static Location fix;
     private static int round;
     private static final Runnable poll = Around::refresh;
@@ -77,8 +76,6 @@ final class Around {
         return null;
     }
 
-    static void markSeen(Chat chat) { seen.put(chat.id(), chat.total()); }
-
     static boolean mayLocate(Context context) {
         return context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
                 == PackageManager.PERMISSION_GRANTED;
@@ -102,6 +99,18 @@ final class Around {
         round++;
         MAIN.removeCallbacks(poll);
         app.getSystemService(LocationManager.class).removeUpdates(listener);
+        if (quiet) MAIN.postDelayed(poll, QUIET);
+    }
+
+    /** Keeps looking for notes and messages while no screen does. */
+    static void background(Context context, boolean on) {
+        if (quiet == on) return;
+        app = context.getApplicationContext();
+        quiet = on;
+        if (observer != null) return;
+        round++;
+        MAIN.removeCallbacks(poll);
+        if (on) MAIN.postDelayed(poll, QUIET);
     }
 
     @SuppressLint("MissingPermission")
@@ -127,10 +136,10 @@ final class Around {
     }
 
     static void refresh() {
-        if (observer == null) return;
+        if (observer == null && !quiet) return;
         MAIN.removeCallbacks(poll);
         int current = ++round;
-        Location here = fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
+        Location here = observer != null && fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
         Device.NETWORK.execute(() -> {
             Device.Reply reply = null;
             JSONObject body = null;
@@ -145,10 +154,15 @@ final class Around {
             int code = reply == null ? 0 : reply.code();
             JSONObject data = body;
             MAIN.post(() -> {
-                if (round != current || observer == null) return;
-                receive(code, data);
-                observer.run();
-                MAIN.postDelayed(poll, EVERY);
+                if (round != current) return;
+                if (observer != null) {
+                    receive(code, data);
+                    observer.run();
+                } else if (data != null) {
+                    receive(code, data);
+                    Notices.update(app, chats);
+                }
+                MAIN.postDelayed(poll, observer != null ? EVERY : QUIET);
             });
         });
     }
@@ -188,6 +202,7 @@ final class Around {
             chats = nextChats;
             visible = data.getBoolean("visible");
             state = State.READY;
+            Notices.prune(app, chats);
         } catch (JSONException | IllegalArgumentException invalid) {
             state = State.FAILED;
         }

@@ -152,6 +152,7 @@ public class Bridge extends NotificationListenerService {
         long version = ++revision;
         if (timer != null) MAIN.removeCallbacks(timer);
         boolean sharing = connected != null && settings.getBoolean("enabled", false);
+        Around.background(app, sharing);
         Music.Song song = sharing ? connected.readSong() : null;
         current = song;
         if (!settings.getBoolean("adult", false)) {

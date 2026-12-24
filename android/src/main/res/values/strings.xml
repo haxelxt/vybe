@@ -58,6 +58,10 @@
     <string name="searching_info">This can take a while indoors. It is faster near a window.</string>
     <string name="alone">Nobody is listening here</string>
     <string name="alone_info">When someone with VYBE plays music within 100 metres they show up here, even if your tastes differ.</string>
+    <string name="notices">Know when someone writes</string>
+    <string name="notices_info">VYBE can notify you about notes and messages while you share, even when it is closed.</string>
+    <string name="notices_allow">Turn on notifications</string>
+    <string name="notices_channel">Notes and messages</string>
     <string name="back">Back</string>
     <string name="send">Send</string>
     <string name="note">Write a note</string>

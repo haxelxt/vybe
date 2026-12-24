@@ -147,6 +147,8 @@ async function tap(label){
  assert.fail('Non trovo sullo schermo: '+label);
 }
 
+const notices=()=>shell('cmd','notification','list').split('\n').filter(line=>line.includes('|'+APP+'|'));
+
 const screenshot=name=>fs.writeFileSync(`target/emulatore/${name}.png`,
  execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
 
@@ -197,6 +199,11 @@ async function check(server){
    await tap(t.location_allow);
    await until('finestra di Android',()=>!!find('permission_allow_foreground_only_button'));
    await tap('permission_allow_foreground_only_button');
+   // Compare solo dopo la posizione, una volta sola.
+   await until('proposta delle notifiche',()=>!!find(t.notices_allow),40);
+   await tap(t.notices_allow);
+   await until('finestra delle notifiche',()=>!!find('permission_allow_button'));
+   await tap('permission_allow_button');
    for(const [p,song,place] of [[friend,{title:'Wait',artist:'M83'},north(30)],
     [stranger,{title:'Dreams',artist:'Fleetwood Mac'},north(60)],[far,{title:'Redbone',artist:'Childish Gambino'},north(300)]]){
     assert.equal(await p.send(song),204);
@@ -225,6 +232,20 @@ async function check(server){
    await shows(one);
   });
   await step('cambio di brano con VYBE in background',async()=>{player(two);await shows(two)});
+  await step('notifica di un messaggio con VYBE in background',async()=>{
+   const [{person}]=(await friend.nearby()).data.chats;
+   assert.deepEqual(notices(),[]);
+   assert.equal((await friend.write(person,'Ci sei ancora')).status,204);
+   await until('notifica',()=>notices().length===1,45);
+   shell('cmd','statusbar','expand-notifications');
+   await until('testo della notifica',()=>!!find('Ci sei ancora')&&!!find(friend.name));
+   screenshot('notifica');
+   await tap('Ci sei ancora');
+   await until('chat aperta dalla notifica',()=>!!find(t.message)&&!!find('Eccomi'));
+   await until('notifica rimossa',()=>notices().length===0);
+   await tap(t.back);
+   await until('ritorno a Intorno a te',()=>!!find(t.nearby));
+  });
   await step('il podcast non viene condiviso',async()=>{player({title:'Notizie',artist:'Radio',genre:'Podcast'});await shows(null)});
   await step('pausa e ripresa dal lettore',async()=>{
    player(one);await shows(one);
@@ -255,6 +276,8 @@ async function check(server){
    await shows(one,30);
   });
   await step('pausa e ripresa da VYBE',async()=>{
+   // Dopo il riavvio del processo i messaggi già letti non tornano come notifiche.
+   assert.deepEqual(notices(),[]);
    openApp();
    await tap(t.profile);
    await tap(t.pause);await shows(null);

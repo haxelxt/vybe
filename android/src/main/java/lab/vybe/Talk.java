@@ -127,8 +127,10 @@ public class Talk extends Activity {
         Around.Chat chat = Around.chat(id);
         Around.Person near = Around.person(id);
         if (near != null) person = near;
-        if (chat != null) Around.markSeen(chat);
-        List<Object> next = Arrays.asList(chat, person, near == null);
+        if (chat != null) Notices.read(this, chat);
+        // Opened from a notification, the conversation may still be on its way.
+        boolean loading = Around.state() == Around.State.LOADING;
+        List<Object> next = Arrays.asList(chat, person, near == null, loading);
         if (next.equals(shown)) return;
         shown = next;
 
@@ -152,7 +154,7 @@ public class Talk extends Activity {
         ignore.setVisibility(received ? View.VISIBLE : View.GONE);
         input.setHint(open ? R.string.message : received ? R.string.reply : R.string.note);
         hint.setVisibility(open ? View.GONE : View.VISIBLE);
-        hint.setText(gone ? R.string.gone : waiting ? R.string.note_waiting
+        hint.setText(gone && loading ? R.string.syncing : gone ? R.string.gone : waiting ? R.string.note_waiting
                 : received ? R.string.reply_info : R.string.note_info);
         if (chat != null) scroll.post(() -> scroll.smoothScrollTo(0, content.getHeight()));
     }

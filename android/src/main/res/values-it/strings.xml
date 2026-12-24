@@ -58,6 +58,10 @@
     <string name="searching_info">Al chiuso può volerci un po’. Vicino a una finestra è più veloce.</string>
     <string name="alone">Nessuno in ascolto qui</string>
     <string name="alone_info">Quando qualcuno con VYBE ascolta musica entro 100 metri compare qui, anche se i gusti sono diversi.</string>
+    <string name="notices">Scopri quando ti scrivono</string>
+    <string name="notices_info">Mentre condividi, VYBE può avvisarti di note e messaggi anche quando è chiusa.</string>
+    <string name="notices_allow">Attiva le notifiche</string>
+    <string name="notices_channel">Note e messaggi</string>
     <string name="back">Indietro</string>
     <string name="send">Invia</string>
     <string name="note">Scrivi una nota</string>

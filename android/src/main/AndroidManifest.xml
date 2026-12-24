@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
     <application android:label="@string/app_name" android:allowBackup="false"
         android:icon="@drawable/headphones" android:theme="@style/Vybe"
@@ -12,7 +13,8 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:name=".Talk" android:exported="false" android:windowSoftInputMode="adjustResize"/>
+        <activity android:name=".Talk" android:exported="false"
+            android:parentActivityName=".Nearby" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".Setup" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <service android:name=".Bridge" android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">

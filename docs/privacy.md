@@ -4,7 +4,7 @@
 
 Pseudonimo, avatar, conferma della maggiore età, stato della condivisione, titolo e artista. L'app legge solo le sessioni multimediali delle app selezionate e non legge il contenuto delle notifiche, anche se il permesso Android lo consentirebbe.
 
-Con la schermata Intorno a te o una conversazione aperta partono anche la posizione precisa e le note che scrivi. In background la posizione non viene letta.
+Con la schermata Intorno a te o una conversazione aperta partono anche la posizione precisa e le note che scrivi. In background la posizione non viene letta: mentre condividi, l'app chiede solo se ci sono note o messaggi nuovi.
 
 I dati partono dopo la registrazione. Con la condivisione in pausa il brano non viene inviato, ma il profilo sì.
 
@@ -24,7 +24,8 @@ L'anonimato è parziale: l'avatar resta lo stesso tra un brano e l'altro, quindi
 - **Posizione:** solo l'ultima, in memoria. Non è più usata 10 minuti dopo l'ultimo aggiornamento e viene sostituita dalla successiva. La pausa la cancella subito.
 - **Note e chat:** in memoria, ultimi 50 messaggi per conversazione, non cifrate end-to-end. Spariscono con il blocco, con l'eliminazione di uno dei due profili o all'arresto del server.
 - **Artisti recenti:** gli ultimi 30, solo per ordinare il tuo elenco. Gli altri non li vedono.
-- **Telefono:** profilo e app scelte restano nelle preferenze dell'app, la chiave nell'Android Keystore. Disinstallare l'app li rimuove.
+- **Telefono:** profilo, app scelte e un codice per riconoscere l'ultimo messaggio già letto o notificato restano nelle preferenze dell'app, la chiave nell'Android Keystore. Disinstallare l'app li rimuove.
+- **Notifiche:** contengono il testo della nota o del messaggio, e lo pseudonimo se la chat è aperta. Chi guarda lo schermo può leggerle: le impostazioni Android permettono di nascondere il contenuto a telefono bloccato.
 - **Browser:** solo la lingua scelta.
 
 Il traffico tra telefono e computer passa dal cavo USB senza HTTPS. Le altre app del telefono possono raggiungere la porta inoltrata: usa dati di prova e mantieni il servizio su localhost.

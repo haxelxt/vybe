@@ -20,7 +20,7 @@ Da sinistra: **Intorno a te** e la chat nell'app Android, qui in inglese, e la p
 |---|---|---|
 | 1. App Android e invio dei brani | Provata nell'emulatore, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
 | 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Raggio di 100 metri, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
-| 3. Notifiche delle note | Da fare | Le note si vedono solo aprendo VYBE |
+| 3. Notifiche delle note | Provata nell'emulatore, da provare su un telefono | Avviso per note e messaggi mentre condividi, entro circa 30 secondi a telefono attivo |
 | 4. Chat | In parte | Chat di testo e blocco. Mancano segnalazione e sblocco |
 | 5. Prova tra amici | Da fare | Il server risponde solo in locale, senza HTTPS, inviti o limiti di frequenza |
 
@@ -36,13 +36,15 @@ flowchart TD
         bridge["Bridge + Music<br/>legge e filtra il brano"]
         setup["Setup<br/>profilo, app e pausa"]
         screens["Nearby e Talk<br/>persone vicine, note e chat"]
-        around["Around<br/>aggiorna ogni 3 s"]
+        around["Around<br/>ogni 3 s, in background ogni 30 s"]
+        notices["Notices<br/>notifiche e messaggi letti"]
         device["Device<br/>aggiunge la credenziale"]
         player -->|sessione multimediale| bridge
         setup -->|preferenze| bridge
         bridge -->|brano attuale| screens
         gps --> around
         around <--> screens
+        around --> notices
         bridge --> device
         around <--> device
     end
@@ -197,6 +199,14 @@ stateDiagram-v2
 - **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
 - **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione.
 
+### Notifiche
+
+Mentre condividi, con VYBE chiusa o in background, l'app chiede ogni 30 secondi se ci sono note o messaggi nuovi, senza inviare la posizione. La notifica mostra il testo, e lo pseudonimo solo se la chat è già aperta. Toccandola si apre la conversazione.
+
+- **Permesso.** Da Android 13 VYBE lo chiede una volta in **Intorno a te**, dopo la posizione. Poi si cambia dalle impostazioni Android.
+- **Ritardi.** Il controllo non risveglia il telefono: a schermo spento e senza musica l'avviso può arrivare alla riattivazione.
+- **Pausa.** Con la condivisione in pausa non arrivano avvisi.
+
 ## Avvio del server
 
 Con Rust stabile, dalla cartella del progetto:
@@ -235,7 +245,7 @@ Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubbl
 
 Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi provare note e chat. Chiudi per ultimo il primo: tiene acceso il server.
 
-La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, cambio di brano in background, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
+La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
 
 Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-35`, `build-tools;34.0.0`, `emulator` e `system-images;android-35;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 
@@ -315,4 +325,4 @@ cd android
 
 `CHROME_PATH` indica un altro eseguibile di Chrome. [GitHub Actions](.github/workflows/verifiche.yml) ripete le verifiche e compila l'APK a ogni push e pull request.
 
-La prova nell'emulatore si esegue solo in locale. Restano da verificare su un telefono reale le app musicali vere, la concessione del permesso dalle impostazioni, le limitazioni in background dei produttori e il consumo di batteria.
+La prova nell'emulatore si esegue solo in locale. Restano da verificare su un telefono reale le app musicali vere, la concessione del permesso dalle impostazioni, le notifiche a schermo spento, le limitazioni in background dei produttori e il consumo di batteria.

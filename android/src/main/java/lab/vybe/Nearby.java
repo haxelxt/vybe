@@ -45,6 +45,7 @@ public class Nearby extends Activity {
     private List<Card> shown;
     private Object playing;
     private boolean asked;
+    private static final int LOCATION = 1, NOTICES = 2;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -112,6 +113,12 @@ public class Nearby extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] names, int[] results) {
+        if (code == NOTICES) {
+            // An empty result is an interrupted dialog, not an answer.
+            if (results.length > 0) prefs.edit().putBoolean("notices", true).apply();
+            render();
+            return;
+        }
         // Android stops showing the dialog after repeated refusals: settings are the way out.
         asked = !Around.mayLocate(this)
                 && !shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION);
@@ -133,6 +140,7 @@ public class Nearby extends Activity {
 
     private void render() {
         drawMine();
+        Notices.shown(this, Around.chats());
         Panel panel = panel();
         List<Around.Person> people = panel == Panel.NONE ? Around.people() : List.of();
         summary.setText(people.isEmpty() ? getString(R.string.range)
@@ -150,6 +158,9 @@ public class Nearby extends Activity {
             }
         }
         if (!open.isEmpty()) next.add(0, new Card("chats", List.of(open, unread)));
+        // Asked once, after the location. Later it can be changed in Android settings.
+        if (panel.compareTo(Panel.SEARCHING) >= 0 && Notices.needPermission(this)
+                && !prefs.getBoolean("notices", false)) next.add(new Card("notices", true));
         if (panel != Panel.NONE) next.add(new Card("panel", panel == Panel.PERMISSION && asked
                 ? List.of(panel, true) : List.of(panel)));
         for (int i = 0; i < people.size(); i++) {
@@ -181,6 +192,8 @@ public class Nearby extends Activity {
         return switch (card.kind()) {
             case "chats" -> chats((List<Around.Chat>) ((List<?>) card.content()).get(0),
                     (List<Boolean>) ((List<?>) card.content()).get(1));
+            case "notices" -> panel(R.string.notices, R.string.notices_info,
+                    R.string.notices_allow, this::askNotices);
             case "note" -> note((Around.Chat) card.content());
             case "lead" -> lead((Entry) card.content());
             case "person" -> person((Entry) card.content());
@@ -352,7 +365,13 @@ public class Nearby extends Activity {
                     Uri.fromParts("package", getPackageName(), null)));
         } else {
             requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION}, 1);
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION);
+        }
+    }
+
+    private void askNotices() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTICES);
         }
     }
 
