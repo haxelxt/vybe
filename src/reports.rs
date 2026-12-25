@@ -152,43 +152,108 @@ impl App {
         .await?;
         let blocked = block_met(&mut meeting, &self.keys).await?;
         meeting.tx.commit().await?;
-        // Nothing to read here: names and messages stay sealed in the database.
-        println!("SEGNALAZIONE {id}  |  {}", label(reason.code()));
+        // Only that there is one: what it says stays sealed in the database.
+        println!("SEGNALAZIONE {id} ricevuta");
         Ok((id, blocked))
     }
 }
 
-/// The open ones, a line each. The same person has the same number in all of them.
-pub async fn list(db: &mut PgConnection, keys: &Keys) -> Result<Vec<String>> {
+/// As whoever runs the server reads it. The same person has the same number in all.
+pub struct Report {
+    id: i64,
+    at: OffsetDateTime,
+    closed: Option<OffsetDateTime>,
+    reason: String,
+    person: i64,
+    reporter: i64,
+    excluded: bool,
+    name: String,
+    text: Option<String>,
+}
+
+impl Report {
+    /// One line, without what they wrote.
+    pub fn summary(&self) -> String {
+        format!(
+            "{}  |  {}  |  {}  |  persona {} {:?}{}",
+            self.id,
+            self.at.date(),
+            label(&self.reason),
+            self.person,
+            self.name,
+            if self.excluded { "  |  esclusa" } else { "" }
+        )
+    }
+
+    pub fn detail(&self) -> String {
+        let state = match self.closed {
+            Some(at) => format!("chiusa il {}", at.date()),
+            None => "aperta".into(),
+        };
+        let text = match &self.text {
+            // Quoted, or it could play tricks with the terminal.
+            Some(text) => format!("{text:?}"),
+            None => "nessuno".into(),
+        };
+        format!(
+            "Segnalazione {}, {state}
+Data: {}
+Motivo: {}
+Persona segnalata: {} {:?}{}
+Segnalata da: persona {}
+Ultimo messaggio: {text}",
+            self.id,
+            self.at.date(),
+            label(&self.reason),
+            self.person,
+            self.name,
+            if self.excluded { ", esclusa" } else { "" },
+            self.reporter,
+        )
+    }
+}
+
+/// The open ones, or a single one even if closed.
+pub async fn list(db: &mut PgConnection, keys: &Keys, only: Option<i64>) -> Result<Vec<Report>> {
     type Row = (
         i64,
         OffsetDateTime,
+        Option<OffsetDateTime>,
         String,
         i64,
         i64,
+        bool,
         Vec<u8>,
         Option<Vec<u8>>,
         i32,
     );
     let rows: Vec<Row> = sqlx::query_as(
-        "SELECT id, created_at, reason, person, reporter, name, text, key
-         FROM reports WHERE closed_at IS NULL ORDER BY id",
+        "SELECT r.id, created_at, closed_at, reason, person, reporter,
+             coalesce(a.excluded, false), name, text, key
+         FROM reports r LEFT JOIN accounts a ON a.id = r.person
+         WHERE r.id = $1 OR $1 IS NULL AND closed_at IS NULL ORDER BY r.id",
     )
+    .bind(only)
     .fetch_all(db)
     .await?;
     rows.into_iter()
-        .map(|(id, at, reason, person, reporter, name, text, key)| {
-            let name = keys.open(key, Place::ReportedName(id), &name)?;
-            let text = match text {
-                Some(text) => format!("{:?}", keys.open(key, Place::ReportedText(id), &text)?),
-                None => "nessuno".into(),
-            };
-            Ok(format!(
-                "{id}  |  {}  |  {}  |  persona {person} {name:?}  |  da persona {reporter}  |  ultimo messaggio: {text}",
-                at.date(),
-                label(&reason)
-            ))
-        })
+        .map(
+            |(id, at, closed, reason, person, reporter, excluded, name, text, key)| {
+                Ok(Report {
+                    id,
+                    at,
+                    closed,
+                    reason,
+                    person,
+                    reporter,
+                    excluded,
+                    name: keys.open(key, Place::ReportedName(id), &name)?,
+                    text: text
+                        .map(|text| keys.open(key, Place::ReportedText(id), &text))
+                        .transpose()?,
+                })
+            },
+        )
         .collect()
 }
 

@@ -1,5 +1,11 @@
 //! Who somebody is: the account, how they sign in and what they tell about themselves.
-use crate::{app::App, database::Result, now::Now, playback::valid, seal::Place};
+use crate::{
+    app::App,
+    database::{Error, Result},
+    now::Now,
+    playback::valid,
+    seal::Place,
+};
 use axum::{
     Json, Router,
     extract::State,
@@ -8,7 +14,7 @@ use axum::{
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use std::time::Duration;
 use time::OffsetDateTime;
 use tokio::sync::OwnedMutexGuard;
@@ -45,7 +51,8 @@ impl Profile {
 }
 
 impl App {
-    /// Every request counts as use of the profile, whatever becomes of it.
+    /// Every request counts as use of the profile, whatever becomes of it. Nobody
+    /// excluded gets past here.
     pub async fn enter(&self, key: &Hash, now: Now) -> Result<Session> {
         let turn = self.turn(key).await;
         self.session(key, turn, now)
@@ -59,18 +66,33 @@ impl App {
         turn: OwnedMutexGuard<()>,
         now: Now,
     ) -> Result<Option<Session>> {
-        type Row = (i64, Vec<u8>, i32, i16, bool, OffsetDateTime);
+        type Row = (i64, Vec<u8>, i32, i16, bool, OffsetDateTime, bool);
         let row: Option<Row> = sqlx::query_as(
-            "SELECT p.id, p.name, p.key, p.avatar, p.sharing, p.seen_at
-             FROM credentials c JOIN profiles p ON p.id = c.account
+            "SELECT p.id, p.name, p.key, p.avatar, p.sharing, p.seen_at, a.excluded
+             FROM credentials c JOIN accounts a ON a.id = c.account
+             JOIN profiles p ON p.id = a.id
              WHERE c.kind = 'installation' AND c.hash = $1",
         )
         .bind(&key[..])
         .fetch_optional(&self.db)
         .await?;
-        let Some((id, name, version, avatar, sharing, seen_at)) = row else {
-            return Ok(None);
+        let Some((id, name, version, avatar, sharing, seen_at, excluded)) = row else {
+            // The exclusion is still there after the profile is gone.
+            let excluded: Option<bool> = sqlx::query_scalar(
+                "SELECT a.excluded FROM credentials c JOIN accounts a ON a.id = c.account
+                 WHERE c.kind = 'installation' AND c.hash = $1",
+            )
+            .bind(&key[..])
+            .fetch_optional(&self.db)
+            .await?;
+            return match excluded {
+                Some(true) => Err(Error::Excluded),
+                _ => Ok(None),
+            };
         };
+        if excluded {
+            return Err(Error::Excluded);
+        }
         if now.time - seen_at >= SEEN {
             sqlx::query("UPDATE profiles SET seen_at = $2 WHERE id = $1 AND seen_at < $2")
                 .bind(id)
@@ -134,15 +156,17 @@ impl App {
         .execute(&mut *tx)
         .await?;
         // Somebody whose profile is gone, but not the blocks against them.
-        let known: Option<i64> = sqlx::query_scalar(
-            "SELECT a.id FROM credentials c JOIN accounts a ON a.id = c.account
+        let known: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT a.id, a.excluded FROM credentials c JOIN accounts a ON a.id = c.account
              WHERE c.kind = 'installation' AND c.hash = $1 FOR KEY SHARE OF a",
         )
         .bind(&key[..])
         .fetch_optional(&mut *tx)
         .await?;
         let id = match known {
-            Some(id) => id,
+            // Since the check above.
+            Some((_, true)) => return Err(Error::Excluded),
+            Some((id, false)) => id,
             None => {
                 sqlx::query_scalar(
                     "WITH a AS (INSERT INTO accounts DEFAULT VALUES RETURNING id)
@@ -173,7 +197,8 @@ impl App {
         Ok(())
     }
 
-    /// Leaves nothing but the blocks set by others, with the hash that makes them hold.
+    /// Leaves nothing but the blocks set by others and the exclusion, with the hash that
+    /// makes them hold.
     pub async fn delete(&self, key: &Hash) -> Result<()> {
         let _turn = self.turn(key).await;
         // The account, because blocks outlive a profile that expired.
@@ -261,7 +286,7 @@ async fn erase(db: &mut PgConnection, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Accounts and credentials that no profile and no block needs any more.
+/// Accounts and credentials that no profile, block or exclusion needs any more.
 pub async fn forget(db: &mut PgConnection, accounts: &[i64]) -> Result<()> {
     // Locked first: the check below must see whoever got in before.
     sqlx::query("SELECT id FROM accounts WHERE id = ANY($1) ORDER BY id FOR UPDATE")
@@ -269,7 +294,7 @@ pub async fn forget(db: &mut PgConnection, accounts: &[i64]) -> Result<()> {
         .execute(&mut *db)
         .await?;
     sqlx::query(
-        "DELETE FROM accounts a WHERE id = ANY($1)
+        "DELETE FROM accounts a WHERE id = ANY($1) AND NOT excluded
          AND NOT EXISTS (SELECT 1 FROM profiles p WHERE p.id = a.id)
          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.owner = a.id)
          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE b.person = a.id)",
@@ -277,6 +302,57 @@ pub async fn forget(db: &mut PgConnection, accounts: &[i64]) -> Result<()> {
     .bind(accounts)
     .execute(db)
     .await?;
+    Ok(())
+}
+
+pub async fn excluded(db: &mut PgConnection, id: i64) -> Result<bool> {
+    let excluded: Option<bool> = sqlx::query_scalar("SELECT excluded FROM accounts WHERE id = $1")
+        .bind(id)
+        .fetch_optional(db)
+        .await?;
+    Ok(excluded == Some(true))
+}
+
+/// Everybody excluded, and whether they still have a profile.
+pub async fn all_excluded(db: &mut PgConnection) -> Result<Vec<(i64, bool)>> {
+    Ok(sqlx::query_as(
+        "SELECT id, EXISTS (SELECT 1 FROM profiles p WHERE p.id = a.id)
+         FROM accounts a WHERE excluded ORDER BY id",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Whether anything changed, or None if there is nobody by that number.
+pub async fn exclude(db: &mut PgConnection, id: i64, excluded: bool) -> Result<Option<bool>> {
+    let mut tx = db.begin().await?;
+    // Whoever is registering or deleting their profile right now goes first.
+    let before: Option<bool> =
+        sqlx::query_scalar("SELECT excluded FROM accounts WHERE id = $1 FOR UPDATE")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    if before == Some(!excluded) {
+        sqlx::query("UPDATE accounts SET excluded = $2 WHERE id = $1")
+            .bind(id)
+            .bind(excluded)
+            .execute(&mut *tx)
+            .await?;
+        // Without a profile the hash was only there for this.
+        forget(&mut tx, &[id]).await?;
+    }
+    tx.commit().await?;
+    Ok(before.map(|before| before != excluded))
+}
+
+/// Takes them out of memory. Again and again: a request that was already under way may
+/// bring somebody back once.
+pub async fn drop_excluded(app: &App) -> Result<()> {
+    let people: Vec<i64> = sqlx::query_scalar("SELECT id FROM accounts WHERE excluded")
+        .fetch_all(&app.db)
+        .await?;
+    let mut table = app.table.lock().unwrap();
+    people.into_iter().for_each(|id| table.remove(id));
     Ok(())
 }
 

@@ -67,7 +67,8 @@ pub fn open_song(
     Ok(Some(song))
 }
 
-fn random() -> Vec<u8> {
+/// For the handles, and for whatever else must be impossible to guess.
+pub fn random() -> Vec<u8> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).expect("Nessuna fonte di numeri casuali");
     bytes.into()

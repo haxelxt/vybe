@@ -13,6 +13,7 @@ mod rotate;
 mod seal;
 #[cfg(test)]
 mod tests;
+mod updates;
 mod web;
 
 use app::App;
@@ -25,7 +26,11 @@ const USAGE: &str = "Uso: vybe                          avvia il server
      vybe chiave nuova             crea la chiave nel file VYBE_KEY_FILE
      vybe chiave sostituisci       cifra di nuovo tutto con una chiave nuova
      vybe segnalazioni             elenca quelle aperte
-     vybe segnalazioni chiudi <n>  chiude la segnalazione n";
+     vybe segnalazioni mostra <n>  tutto quello che dice la segnalazione n
+     vybe segnalazioni chiudi <n>  chiude la segnalazione n
+     vybe escludi <persona>        esclude la persona con quel numero
+     vybe riammetti <persona>      annulla l'esclusione
+     vybe esclusi                  elenca le persone escluse";
 
 async fn local_host(
     request: axum::extract::Request,
@@ -67,17 +72,19 @@ async fn local_host(
     Ok(response)
 }
 
-fn router(app: App) -> Router {
+/// The page and the list it shows, without a credential, only for a demo.
+fn router(app: App, demo: bool) -> Router {
     let api = Router::new()
         .merge(profile::routes())
         .merge(playback::routes())
         .merge(nearby::routes())
         .layer(axum::middleware::from_fn(database::in_time));
-    Router::new()
-        .merge(api)
-        .merge(playback::public())
+    let mut router = Router::new().merge(api);
+    if demo {
+        router = router.merge(playback::public()).merge(web::routes());
+    }
+    router
         .with_state(app)
-        .merge(web::routes())
         .fallback(async || (StatusCode::NOT_FOUND, "NOT_FOUND"))
         .layer(DefaultBodyLimit::max(2048))
         .layer(axum::middleware::from_fn(local_host))
@@ -125,6 +132,11 @@ async fn serve() -> Outcome<()> {
     if limit < 1 {
         return Err("VYBE_MAX_PROFILES non valida".into());
     }
+    let demo = match setting("VYBE_DEMO")?.as_deref() {
+        Some("1") => true,
+        None | Some("" | "0") => false,
+        _ => return Err("VYBE_DEMO non valida: 1 per attivare la pagina web".into()),
+    };
     let keys = keys()?;
     let options = database_options()?;
     let mut db = database::wait(&options).await?;
@@ -136,10 +148,71 @@ async fn serve() -> Outcome<()> {
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", port)).await;
     let listener = listener.map_err(|e| format!("Porta {port}: {e}"))?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
-    println!("VYBE  http://{address}  |  Ctrl+C per uscire");
+    let page = if demo { "pagina web attiva  |  " } else { "" };
+    println!("VYBE  http://{address}  |  {page}Ctrl+C per uscire");
     tokio::spawn(database::keep_clean(app.clone()));
-    let served = axum::serve(listener, router(app)).await;
+    tokio::spawn(database::keep_excluded_out(app.clone()));
+    let served = axum::serve(listener, router(app, demo)).await;
     served.map_err(|e| e.to_string())
+}
+
+async fn moderate(arguments: &[&str]) -> Outcome<()> {
+    let number = |text: &str| text.parse::<i64>().map_err(|_| USAGE.to_string());
+    let failed = |e: database::Error| e.to_string();
+    let missing = |id| format!("Nessuna segnalazione con il numero {id}");
+    let keys = keys()?;
+    let mut db = database::wait(&database_options()?).await?;
+    database::prepare(&mut db, &keys).await?;
+    match arguments {
+        ["segnalazioni"] => {
+            let open = reports::list(&mut db, &keys, None).await.map_err(failed)?;
+            for report in &open {
+                println!("{}", report.summary());
+            }
+            println!("Segnalazioni aperte: {}", open.len());
+        }
+        ["segnalazioni", "mostra", id] => {
+            let id = number(id)?;
+            let found = reports::list(&mut db, &keys, Some(id)).await;
+            let found = found.map_err(failed)?;
+            println!("{}", found.first().ok_or_else(|| missing(id))?.detail());
+        }
+        ["segnalazioni", "chiudi", id] => {
+            let id = number(id)?;
+            let closed = reports::close_report(&mut db, id, now::Now::new()).await;
+            if !closed.map_err(failed)? {
+                return Err(format!("Nessuna segnalazione aperta con il numero {id}"));
+            }
+            println!("Segnalazione {id} chiusa: verrà eliminata tra 90 giorni");
+        }
+        [action @ ("escludi" | "riammetti"), id] => {
+            let (id, exclude) = (number(id)?, *action == "escludi");
+            let done = profile::exclude(&mut db, id, exclude)
+                .await
+                .map_err(failed)?;
+            match (done, exclude) {
+                (None, _) => {
+                    return Err(format!(
+                        "Nessuna persona con il numero {id}: forse ha cancellato il profilo"
+                    ));
+                }
+                (Some(true), true) => println!("Persona {id} esclusa"),
+                (Some(true), false) => println!("Persona {id} riammessa"),
+                (Some(false), true) => println!("Persona {id} era già esclusa"),
+                (Some(false), false) => println!("Persona {id} non era esclusa"),
+            }
+        }
+        ["esclusi"] => {
+            let people = profile::all_excluded(&mut db).await.map_err(failed)?;
+            for (id, profile) in &people {
+                let gone = if *profile { "" } else { "  |  senza profilo" };
+                println!("persona {id}{gone}");
+            }
+            println!("Persone escluse: {}", people.len());
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
 }
 
 async fn run(arguments: &[&str]) -> Outcome<()> {
@@ -161,31 +234,7 @@ async fn run(arguments: &[&str]) -> Outcome<()> {
             println!("{}", rotate::rotate(&mut db, &key_file()?).await?);
             Ok(())
         }
-        ["segnalazioni", rest @ ..] => {
-            let keys = keys()?;
-            let mut db = database::wait(&database_options()?).await?;
-            database::prepare(&mut db, &keys).await?;
-            match rest {
-                [] => {
-                    let open = reports::list(&mut db, &keys).await;
-                    let open = open.map_err(|e| e.to_string())?;
-                    for line in &open {
-                        println!("{line}");
-                    }
-                    println!("Segnalazioni aperte: {}", open.len());
-                }
-                ["chiudi", id] => {
-                    let id = id.parse().map_err(|_| USAGE)?;
-                    let closed = reports::close_report(&mut db, id, now::Now::new()).await;
-                    if !closed.map_err(|e| e.to_string())? {
-                        return Err(format!("Nessuna segnalazione aperta con il numero {id}"));
-                    }
-                    println!("Segnalazione {id} chiusa: verrà eliminata tra 90 giorni");
-                }
-                _ => return Err(USAGE.into()),
-            }
-            Ok(())
-        }
+        ["segnalazioni" | "escludi" | "riammetti" | "esclusi", ..] => moderate(arguments).await,
         _ => Err(USAGE.into()),
     }
 }
@@ -208,7 +257,7 @@ async fn verifica_host_http(db: sqlx::PgPool) {
     use std::io::{Read, Write};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
-    let router = router(App::test(db).await);
+    let router = router(App::test(db).await, true);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     for (host, status) in [
         ("localhost", 200),

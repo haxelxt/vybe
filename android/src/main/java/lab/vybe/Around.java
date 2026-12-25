@@ -16,7 +16,9 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -38,10 +40,12 @@ final class Around {
     /** Nickname and song are null when they were not visible at the time of the block. */
     record Blocked(String id, int avatar, String name, String title, String artist) {}
 
-    enum State { LOADING, READY, FAILED }
+    enum State { LOADING, READY, FAILED, EXCLUDED }
 
     static final int NOTE_LIMIT = 280;
     private static final int EVERY = 3000, QUIET = 30000;
+    // The longest pauses while the server does not answer.
+    private static final int EVERY_MOST = 60000, QUIET_MOST = 300000;
     private static final float PRECISE = 100;
     private static final long FRESH = 2 * 60 * 1_000_000_000L, SETTLED = 10 * 1_000_000_000L;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
@@ -50,6 +54,12 @@ final class Around {
     private static boolean visible, limited;
     private static List<Person> people = List.of();
     private static List<Chat> chats = List.of();
+    // The version of the chats above, for the server to send only what changed since.
+    private static String version;
+    // In a row, only touched by the main thread.
+    private static int failures;
+    // Whether the next answer is news for Bridge too, which may be waiting to try again.
+    private static boolean lost;
     private static List<Blocked> blocked = List.of();
     private static Context app;
     private static Runnable observer;
@@ -98,6 +108,8 @@ final class Around {
     static void watch(Context context, Runnable changed) {
         app = context.getApplicationContext();
         observer = changed;
+        failures = 0;
+        lost = true;
         locate();
         refresh();
     }
@@ -107,7 +119,7 @@ final class Around {
         round++;
         MAIN.removeCallbacks(poll);
         app.getSystemService(LocationManager.class).removeUpdates(listener);
-        if (quiet) MAIN.postDelayed(poll, QUIET);
+        if (quiet) again();
     }
 
     /** Keeps looking for notes and messages while no screen does. */
@@ -118,7 +130,22 @@ final class Around {
         if (observer != null) return;
         round++;
         MAIN.removeCallbacks(poll);
-        if (on) MAIN.postDelayed(poll, QUIET);
+        if (on) again();
+    }
+
+    // Somebody excluded only finds out whether it is over by opening a screen.
+    private static void again() {
+        if (state == State.EXCLUDED) return;
+        MAIN.postDelayed(poll, observer != null
+                ? Net.pause(EVERY, EVERY_MOST, failures, Math.random())
+                : Net.pause(QUIET, QUIET_MOST, failures, Math.random()));
+    }
+
+    /** The server answered somebody else: no need to wait any longer. */
+    static void reachable() {
+        if (failures == 0) return;
+        failures = 0;
+        refresh();
     }
 
     @SuppressLint("MissingPermission")
@@ -150,11 +177,17 @@ final class Around {
         round++;
         MAIN.removeCallbacks(poll);
         state = State.LOADING;
+        failures = 0;
+        empty();
+        fix = null;
+    }
+
+    private static void empty() {
         visible = limited = false;
         people = List.of();
         chats = List.of();
         blocked = List.of();
-        fix = null;
+        version = null;
     }
 
     static void refresh() {
@@ -162,31 +195,40 @@ final class Around {
         MAIN.removeCallbacks(poll);
         int current = ++round;
         Location here = observer != null && fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
-        Device.NETWORK.execute(() -> {
+        String since = version;
+        Net.POLLING.execute(() -> {
             // Without a profile there is nobody to ask for, and no key to ask with.
             if (!Device.enrolled(app)) return;
-            Device.Reply reply = null;
+            Net.Reply reply = null;
             JSONObject body = null;
             try {
-                reply = Device.call("POST", "/api/me/nearby", new JSONObject().put("place",
+                reply = Device.call(app, "POST", "/api/me/nearby", new JSONObject().put("place",
                         here == null ? JSONObject.NULL : new JSONObject()
-                                .put("lat", here.getLatitude()).put("lon", here.getLongitude())));
+                                .put("lat", here.getLatitude()).put("lon", here.getLongitude()))
+                        .put("since", since == null ? JSONObject.NULL : since));
                 if (reply.code() == 200) body = new JSONObject(reply.body());
             } catch (Exception unavailable) {
                 // Shown as a failure below, then retried.
             }
             int code = reply == null ? 0 : reply.code();
+            boolean excluded = reply != null && reply.excluded();
             JSONObject data = body;
             MAIN.post(() -> {
                 if (round != current) return;
-                if (observer != null) {
+                failures = data == null ? failures + 1 : 0;
+                if (excluded) {
+                    // The marks of what was read stay: the chats may come back.
+                    state = State.EXCLUDED;
+                    empty();
+                    Bridge.configure(app);
+                } else if (observer != null || data != null) {
                     receive(code, data);
-                    observer.run();
-                } else if (data != null) {
-                    receive(code, data);
-                    Notices.update(app, chats);
                 }
-                MAIN.postDelayed(poll, observer != null ? EVERY : QUIET);
+                if (observer != null) observer.run();
+                else if (data != null) Notices.update(app, chats);
+                if (data != null && lost) Bridge.reachable(app);
+                lost = data == null;
+                again();
             });
         });
     }
@@ -195,6 +237,7 @@ final class Around {
         // The server no longer knows this phone: introduce it again.
         if (code == 404) {
             state = State.LOADING;
+            empty();
             Bridge.configure(app);
             return;
         }
@@ -208,7 +251,7 @@ final class Around {
                         item.getString("title"), item.getString("artist"),
                         Match.valueOf(item.getString("match").toUpperCase(Locale.ROOT))));
             }
-            List<Chat> nextChats = new ArrayList<>();
+            Map<String, Chat> changed = new HashMap<>();
             list = data.getJSONArray("chats");
             for (int i = 0; i < list.length(); i++) {
                 JSONObject item = list.getJSONObject(i);
@@ -218,10 +261,22 @@ final class Around {
                     JSONObject text = texts.getJSONObject(k);
                     messages.add(new Message(text.getBoolean("mine"), text.getString("text")));
                 }
-                nextChats.add(new Chat(item.getString("person"), item.getInt("avatar"),
+                Chat chat = new Chat(item.getString("person"), item.getInt("avatar"),
                         item.isNull("name") ? null : item.getString("name"),
-                        item.getLong("total"), messages));
+                        item.getLong("total"), messages);
+                changed.put(chat.id(), chat);
             }
+            List<Chat> nextChats = chats;
+            // Without an order nothing changed.
+            if (!data.isNull("order")) {
+                List<String> order = new ArrayList<>();
+                list = data.getJSONArray("order");
+                for (int i = 0; i < list.length(); i++) order.add(list.getString(i));
+                Map<String, Chat> known = new HashMap<>();
+                for (Chat chat : chats) known.put(chat.id(), chat);
+                nextChats = Net.merge(order, known, changed);
+            }
+            String nextVersion = data.getString("version");
             List<Blocked> nextBlocked = new ArrayList<>();
             list = data.getJSONArray("blocked");
             for (int i = 0; i < list.length(); i++) {
@@ -234,18 +289,22 @@ final class Around {
             }
             people = nextPeople;
             chats = nextChats;
+            version = nextVersion;
             blocked = nextBlocked;
             visible = data.getBoolean("visible");
             limited = data.getBoolean("limited");
             state = State.READY;
             Notices.prune(app, chats);
-        } catch (JSONException | IllegalArgumentException invalid) {
+        } catch (JSONException | IOException | IllegalArgumentException invalid) {
             state = State.FAILED;
+            // An answer that makes no sense: next time, everything from the start.
+            if (data != null) version = null;
         }
     }
 
-    static void write(String person, String text, IntConsumer done) {
-        act(person, "note", Map.of("text", text), done);
+    /** A new code for every message, the same one to send it again. */
+    static void write(String person, String text, String code, IntConsumer done) {
+        act(person, "note", Map.of("text", text, "code", code), done);
     }
 
     static void ignore(String person, IntConsumer done) { act(person, "ignore", Map.of(), done); }
@@ -259,10 +318,10 @@ final class Around {
 
     // Reports the HTTP status, or 0 when the server cannot be reached.
     private static void act(String person, String action, Map<String, String> body, IntConsumer done) {
-        Device.NETWORK.execute(() -> {
+        Net.MESSAGES.execute(() -> {
             int code = 0;
             try {
-                code = !Device.enrolled(app) ? 404 : Device.call("POST", "/api/people/" + person + "/" + action,
+                code = !Device.enrolled(app) ? 404 : Device.call(app, "POST", "/api/people/" + person + "/" + action,
                         body.isEmpty() ? null : new JSONObject(body)).code();
             } catch (Exception unavailable) {
                 // The caller explains it.

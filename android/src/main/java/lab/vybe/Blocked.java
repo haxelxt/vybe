@@ -64,6 +64,7 @@ public class Blocked extends Activity {
         list.addView(Look.text(this, getString(switch (Around.state()) {
             case LOADING -> R.string.syncing;
             case FAILED -> R.string.failed;
+            case EXCLUDED -> R.string.excluded_info;
             case READY -> R.string.blocked_none;
         }), 16, Look.SOFT, 450));
     }

@@ -5,29 +5,24 @@ import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.Proxy;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import javax.crypto.KeyGenerator;
 import javax.crypto.Mac;
 import org.json.JSONObject;
 
 final class Device {
-    static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
     private static final String ALIAS = "vybe.install.v1";
     // Set while a deletion is not confirmed: the answer of the server may have been lost.
     private static final String LEAVING = "leaving";
 
-    // Called only on the serial network worker. Retain the key in Android Keystore.
-    private static String credential() throws Exception {
+    private static volatile boolean excluded;
+
+    // The key stays in the Android Keystore. One at a time, or two threads would create two,
+    // and never after the profile is gone, or a late request would leave a new one behind.
+    private static synchronized String credential(Context app) throws Exception {
+        if (!enrolled(app)) throw new IOException("No profile");
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         if (!store.containsAlias(ALIAS)) {
@@ -59,15 +54,15 @@ final class Device {
         JSONObject body = new JSONObject(profile.toString()).put("sharing", sharing)
                 .put("song", song == null ? JSONObject.NULL : new JSONObject()
                         .put("title", song.title()).put("artist", song.artist()));
-        int code = call("PUT", "/api/me/playback", body).code();
+        int code = call(app, "PUT", "/api/me/playback", body).code();
         if (code == 404) {
             if (prefs.getBoolean(LEAVING, false)) {
                 forget(app);
                 return false;
             }
             // The server creates a profile only when asked to.
-            if (call("POST", "/api/me", profile).code() == 204) {
-                code = call("PUT", "/api/me/playback", body).code();
+            if (call(app, "POST", "/api/me", profile).code() == 204) {
+                code = call(app, "PUT", "/api/me/playback", body).code();
             }
         }
         if (code != 204) throw new IOException("Update rejected");
@@ -78,7 +73,7 @@ final class Device {
     /** Whether the server confirmed. Until then everything stays on the phone. */
     static boolean delete(Context app) throws Exception {
         Bridge.prefs(app).edit().putBoolean(LEAVING, true).commit();
-        int code = call("DELETE", "/api/me", null).code();
+        int code = call(app, "DELETE", "/api/me", null).code();
         // 404: already gone, only the confirmation was lost.
         if (code != 204 && code != 404) return false;
         forget(app);
@@ -86,43 +81,24 @@ final class Device {
     }
 
     // The preferences go last: interrupted before that, the next attempt starts over.
-    private static void forget(Context app) throws Exception {
+    private static synchronized void forget(Context app) throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
-        store.deleteEntry(ALIAS);
+        // Somebody excluded stays the same person: a new key would let them in again.
+        if (!excluded) store.deleteEntry(ALIAS);
         Notices.clear(app);
         Bridge.prefs(app).edit().clear().commit();
     }
 
-    record Reply(int code, String body) {}
+    /** Until a request goes through again. Whatever repeats by itself stops meanwhile. */
+    static boolean excluded() { return excluded; }
 
-    static Reply call(String method, String path, JSONObject body) throws Exception {
-        URL url = new URL("http://127.0.0.1:4317" + path);
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection(Proxy.NO_PROXY);
-        try {
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(2500);
-            conn.setReadTimeout(2500);
-            conn.setRequestMethod(method);
-            conn.setRequestProperty("Authorization", "Bearer " + credential());
-            conn.setRequestProperty("Content-Type", "application/json");
-            if (!method.equals("DELETE")) {
-                conn.setDoOutput(true);
-                try (OutputStream out = conn.getOutputStream()) {
-                    if (body != null) out.write(body.toString().getBytes(StandardCharsets.UTF_8));
-                }
-            }
-            int code = conn.getResponseCode();
-            return new Reply(code, code == 200 ? read(conn.getInputStream()) : "");
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    private static String read(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] part = new byte[8192];
-        for (int size; (size = in.read(part)) > 0; ) out.write(part, 0, size);
-        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    static Net.Reply call(Context app, String method, String path, JSONObject body) throws Exception {
+        Net.Reply reply = Net.call(BuildConfig.SERVER, credential(app), method, path,
+                body == null ? null : body.toString());
+        if (reply.excluded()) excluded = true;
+        // 404: readmitted after deleting the profile, it can register again.
+        else if ((reply.code() / 100 == 2 || reply.code() == 404) && !method.equals("DELETE")) excluded = false;
+        return reply;
     }
 }

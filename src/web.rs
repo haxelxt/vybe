@@ -1,7 +1,8 @@
+use crate::app::App;
 use axum::{Router, http::header::CONTENT_TYPE, routing::get};
 
 // The page is embedded in the binary: rebuild after changing files in web/.
-pub fn routes() -> Router {
+pub fn routes() -> Router<App> {
     let mut router = Router::new();
     for (path, kind, body) in [
         (

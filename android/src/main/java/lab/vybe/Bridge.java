@@ -25,6 +25,8 @@ public class Bridge extends NotificationListenerService {
     private static Music.Song current;
     private static Runnable observer;
     private static Runnable timer;
+    // In a row, only touched by the main thread.
+    private static int failures;
 
     private MediaSessionManager manager;
     private final List<MediaController> players = new ArrayList<>();
@@ -160,10 +162,16 @@ public class Bridge extends NotificationListenerService {
             display(R.string.waiting);
             return;
         }
+        // The next time VYBE is opened Around finds out whether it is over.
+        if (Device.excluded()) {
+            failures = 1;
+            display(R.string.excluded);
+            return;
+        }
         String name = settings.getString("name", "");
         int avatar = settings.getInt("avatar", 0);
         display(R.string.syncing);
-        Device.NETWORK.execute(() -> {
+        Net.PROFILE.execute(() -> {
             // The profile may have been deleted since this was queued.
             if (revision != version || !Device.enrolled(app)) return;
             try {
@@ -172,6 +180,8 @@ public class Bridge extends NotificationListenerService {
                     return;
                 }
                 MAIN.post(() -> {
+                    failures = 0;
+                    Around.reachable();
                     if (revision != version) return;
                     display(!sharing ? R.string.paused : song == null ? R.string.ready : R.string.sent);
                     if (song != null) later(app, 45000);
@@ -179,11 +189,23 @@ public class Bridge extends NotificationListenerService {
             } catch (Exception unavailable) {
                 MAIN.post(() -> {
                     if (revision != version) return;
+                    if (Device.excluded()) {
+                        failures = 1;
+                        display(R.string.excluded);
+                        return;
+                    }
                     display(R.string.failed);
-                    later(app, 15000);
+                    later(app, Net.pause(15000, 120000, ++failures, Math.random()));
                 });
             }
         });
+    }
+
+    /** The server answered somebody else: no need to wait any longer. */
+    static void reachable(Context app) {
+        if (failures == 0) return;
+        failures = 0;
+        sync(app);
     }
 
     /** Deletes the profile. Nothing changes on the phone unless the server confirms. */
@@ -192,7 +214,7 @@ public class Bridge extends NotificationListenerService {
         revision++;
         if (timer != null) MAIN.removeCallbacks(timer);
         display(R.string.syncing);
-        Device.NETWORK.execute(() -> {
+        Net.PROFILE.execute(() -> {
             boolean done = false;
             try {
                 done = Device.delete(app);

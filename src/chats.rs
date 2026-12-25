@@ -5,7 +5,7 @@ use crate::{
     contacts::{self, Appearance, Contact},
     database::Result,
     now::Now,
-    profile::{Hash, Session, lock},
+    profile::{Hash, Session, excluded, lock},
     seal::{Keys, Place, hex, unhex},
 };
 use axum::http::StatusCode;
@@ -22,6 +22,17 @@ pub struct Chat {
     pub name: Option<String>,
     pub total: i64,
     pub messages: Vec<Message>,
+}
+
+/// Everything that can change in a chat: as long as this is the same, so is the chat.
+/// The total only grows, and a new conversation has a new number.
+#[derive(Clone, PartialEq)]
+pub struct Head {
+    id: i64,
+    total: i64,
+    pub person: String,
+    avatar: u8,
+    name: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -77,9 +88,10 @@ pub async fn close(db: &mut PgConnection, me: i64, other: i64) -> Result<()> {
     Ok(())
 }
 
-pub async fn list(db: &mut PgConnection, keys: &Keys, me: i64) -> Result<Vec<Chat>> {
+/// Every chat of this person, without the messages.
+pub async fn heads(db: &mut PgConnection, keys: &Keys, me: i64) -> Result<Vec<Head>> {
     // Notes waiting for an answer first, then a stable order. Somebody ignored is only
-    // hidden from whoever ignored them.
+    // hidden from whoever ignored them, somebody excluded from everybody.
     type Row = (i64, i64, bool, Vec<u8>, i64, i16, Vec<u8>, i32);
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT t.id, t.total, t.open, c.handle, p.id, p.avatar, p.name, p.key
@@ -87,16 +99,40 @@ pub async fn list(db: &mut PgConnection, keys: &Keys, me: i64) -> Result<Vec<Cha
                UNION ALL SELECT *, low FROM chats WHERE high = $1) t
          JOIN contacts c ON c.viewer = $1 AND c.person = t.other AND c.current
          JOIN profiles p ON p.id = t.other
+         JOIN accounts a ON a.id = t.other AND NOT a.excluded
          WHERE t.total > 0 AND NOT (t.ignored AND t.waiting <> $1)
          ORDER BY t.open, c.met DESC",
     )
     .bind(me)
-    .fetch_all(&mut *db)
+    .fetch_all(db)
     .await?;
-    if rows.is_empty() {
+    rows.into_iter()
+        .map(|(id, total, open, handle, other, avatar, name, key)| {
+            Ok(Head {
+                id,
+                total,
+                person: hex(&handle),
+                avatar: avatar as u8,
+                name: match open {
+                    true => Some(keys.open(key, Place::Name(other), &name)?),
+                    false => None,
+                },
+            })
+        })
+        .collect()
+}
+
+/// These chats, with their messages.
+pub async fn read(
+    db: &mut PgConnection,
+    keys: &Keys,
+    me: i64,
+    heads: Vec<Head>,
+) -> Result<Vec<Chat>> {
+    if heads.is_empty() {
         return Ok(Vec::new());
     }
-    let ids: Vec<_> = rows.iter().map(|row| row.0).collect();
+    let ids: Vec<_> = heads.iter().map(|head| head.id).collect();
     let texts: Vec<(i64, i64, i64, Vec<u8>, i32)> = sqlx::query_as(
         "SELECT chat, number, author, text, key FROM messages
          WHERE chat = ANY($1) ORDER BY chat, number",
@@ -111,20 +147,26 @@ pub async fn list(db: &mut PgConnection, keys: &Keys, me: i64) -> Result<Vec<Cha
             text: keys.open(key, Place::Message(chat, number), &text)?,
         });
     }
-    rows.into_iter()
-        .map(|(id, total, open, handle, other, avatar, name, key)| {
-            Ok(Chat {
-                person: hex(&handle),
-                avatar: avatar as u8,
-                name: match open {
-                    true => Some(keys.open(key, Place::Name(other), &name)?),
-                    false => None,
-                },
-                total,
-                messages: messages.remove(&id).unwrap_or_default(),
-            })
-        })
-        .collect()
+    let chats = heads.into_iter().map(|head| Chat {
+        messages: messages.remove(&head.id).unwrap_or_default(),
+        person: head.person,
+        avatar: head.avatar,
+        name: head.name,
+        total: head.total,
+    });
+    Ok(chats.collect())
+}
+
+// The same message once more: the phone did not get the first answer.
+async fn repeated(db: &mut PgConnection, chat: i64, author: i64, code: &[u8]) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM messages WHERE chat = $1 AND author = $2 AND code = $3)",
+    )
+    .bind(chat)
+    .bind(author)
+    .bind(code)
+    .fetch_one(db)
+    .await?)
 }
 
 /// The last thing this person wrote to the other.
@@ -183,8 +225,16 @@ impl App {
     }
 
     // The first note needs both people in range; afterwards distance does not matter.
-    // An old handle fails whatever the person is doing.
-    pub async fn write(&self, key: &Hash, to: &str, text: &str, now: Now) -> Result<()> {
+    // An old handle fails whatever the person is doing. The code tells a message sent
+    // again from a new one with the same text.
+    pub async fn write(
+        &self,
+        key: &Hash,
+        to: &str,
+        text: &str,
+        code: &[u8],
+        now: Now,
+    ) -> Result<()> {
         let Meeting {
             mut tx,
             me,
@@ -193,10 +243,15 @@ impl App {
         } = self.meeting(key, to, now).await?;
         let to = contact.person;
         let hidden = blocks::hidden(&mut tx, me.id).await?;
-        if !contact.current || hidden.contains(&to) {
+        if !contact.current || hidden.contains(&to) || excluded(&mut tx, to).await? {
             return Err(StatusCode::NOT_FOUND.into());
         }
         let bond = between(&mut tx, me.id, to).await?;
+        if let Some(bond) = &bond
+            && repeated(&mut tx, bond.id, me.id, code).await?
+        {
+            return Ok(());
+        }
         if bond.as_ref().is_none_or(|b| b.total == 0)
             && !self.table.lock().unwrap().sees(me.id, to, now.tick)
         {
@@ -218,13 +273,15 @@ impl App {
         let number = bond.total + 1;
         let open = bond.open || bond.total > 0;
         sqlx::query(
-            "INSERT INTO messages (chat, number, author, text, key) VALUES ($1, $2, $3, $4, $5)",
+            "INSERT INTO messages (chat, number, author, text, key, code)
+             VALUES ($1, $2, $3, $4, $5, $6)",
         )
         .bind(bond.id)
         .bind(number)
         .bind(me.id)
         .bind(self.keys.seal(Place::Message(bond.id, number), text))
         .bind(self.keys.latest())
+        .bind(code)
         .execute(&mut *tx)
         .await?;
         sqlx::query("DELETE FROM messages WHERE chat = $1 AND number <= $2")

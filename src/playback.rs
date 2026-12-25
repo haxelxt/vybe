@@ -6,6 +6,7 @@ use crate::{
     nearby::artists,
     now::Now,
     profile::{Hash, Session, hash},
+    updates::Updates,
 };
 use axum::{
     Json, Router,
@@ -168,6 +169,7 @@ pub struct Listener {
     pub recent: VecDeque<String>,
     pub trail: Option<Trail>,
     pub budget: Budget,
+    pub updates: Updates,
 }
 
 impl Listener {
@@ -182,6 +184,7 @@ impl Listener {
             recent: VecDeque::new(),
             trail: None,
             budget: Budget::new(now),
+            updates: Updates::default(),
         }
     }
 
@@ -255,7 +258,7 @@ pub fn routes() -> Router<App> {
     Router::new().route("/api/me/playback", put(update).get(read))
 }
 
-/// Needs no database.
+/// For the page of the demo. Needs no database.
 pub fn public() -> Router<App> {
     Router::new().route("/api/live", get(live))
 }
@@ -282,7 +285,7 @@ mod tests {
 
     #[sqlx::test]
     async fn separate_devices_and_pause(db: PgPool) {
-        let app = crate::router(App::test(db).await);
+        let app = crate::router(App::test(db).await, true);
         for key in ["a", "b"] {
             assert_eq!(get(&app, key).await.0, 404);
             register(&app, key).await;
@@ -302,7 +305,7 @@ mod tests {
 
     #[sqlx::test]
     async fn rejects_invalid_credentials_and_metadata(db: PgPool) {
-        let app = crate::router(App::test(db).await);
+        let app = crate::router(App::test(db).await, true);
         register(&app, "a").await;
         for token in ["", "x", "aa"] {
             assert_eq!(put(&app, token, sample()).await, 401);
@@ -357,7 +360,7 @@ mod tests {
 
     #[sqlx::test]
     async fn live_exposes_only_song_and_avatar(db: PgPool) {
-        let app = crate::router(App::test(db).await);
+        let app = crate::router(App::test(db).await, true);
         register(&app, "a").await;
         put(&app, "a", sample()).await;
         assert_eq!(

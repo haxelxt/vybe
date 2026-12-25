@@ -58,6 +58,8 @@
     <string name="location_off">La posizione è spenta</string>
     <string name="location_off_info">Accendila per trovare chi ascolta nelle vicinanze.</string>
     <string name="offline">Server non raggiungibile</string>
+    <string name="excluded">Profilo escluso</string>
+    <string name="excluded_info">Chi gestisce VYBE ha escluso questo profilo. Gli altri non ti vedono, e le note e le chat non sono disponibili. Puoi ancora cancellare il profilo, ma resti escluso. VYBE ricontrolla solo quando la riapri.</string>
     <string name="searching">Cerco la tua posizione</string>
     <string name="searching_info">Al chiuso può volerci un po’. Vicino a una finestra è più veloce.</string>
     <string name="limited">Troppe zone in poco tempo</string>

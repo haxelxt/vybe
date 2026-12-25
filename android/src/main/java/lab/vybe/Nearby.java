@@ -32,7 +32,7 @@ import java.util.Map;
 
 /** Home: who is listening nearby, closest taste first. */
 public class Nearby extends Activity {
-    private enum Panel { LOADING, FAILED, ACCESS, PAUSED, PERMISSION, LOCATION, SEARCHING, LIMITED, ALONE, NONE }
+    private enum Panel { EXCLUDED, LOADING, FAILED, ACCESS, PAUSED, PERMISSION, LOCATION, SEARCHING, LIMITED, ALONE, NONE }
     // What a card shows. Equal content keeps its view, so cards glide to a new rank.
     private record Card(String kind, Object content) {}
     private record Entry(Around.Person person, boolean sent) {}
@@ -133,6 +133,7 @@ public class Nearby extends Activity {
     private int dp(int value) { return Look.dp(this, value); }
 
     private Panel panel() {
+        if (Around.state() == Around.State.EXCLUDED) return Panel.EXCLUDED;
         if (!prefs.getBoolean("enabled", false)) return Panel.PAUSED;
         if (!Around.mayLocate(this)) return Panel.PERMISSION;
         if (!Around.locationOn(this)) return Panel.LOCATION;
@@ -328,6 +329,8 @@ public class Nearby extends Activity {
             case LOCATION -> panel(R.string.location_off, R.string.location_off_info, R.string.settings,
                     () -> startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
             case ACCESS -> panel(R.string.access, R.string.permission, R.string.profile,
+                    () -> startActivity(new Intent(this, Setup.class)));
+            case EXCLUDED -> panel(R.string.excluded, R.string.excluded_info, R.string.profile,
                     () -> startActivity(new Intent(this, Setup.class)));
             case FAILED -> panel(R.string.offline, R.string.failed, 0, null);
             case SEARCHING -> panel(R.string.searching, R.string.searching_info, 0, null);

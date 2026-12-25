@@ -2,11 +2,11 @@
 //   node tests/simula.mjs            demo continua, da guardare nel browser (Ctrl+C per uscire)
 //   node tests/simula.mjs 60         la stessa demo, per 60 secondi
 //   node tests/simula.mjs --prova    prova automatica su un server isolato
-import {createHash} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
-import {build,isolated,start} from './server.mjs';
+import {build,command,isolated,start} from './server.mjs';
 
 const HEARTBEAT=45000; // Come in Bridge.java.
 const NEARBY=3000; // Come in Around.java.
@@ -41,10 +41,27 @@ export const phone=(url,number)=>({
  },
  post(path,body){return this.call('POST',path,body)},
  leave(){return this.call('DELETE','/api/me')},
- nearby(place=null){return this.post('/api/me/nearby',{place})},
- write(person,text){return this.post(`/api/people/${person}/note`,{text})},
+ // Come l'app: riceve solo le chat cambiate e le unisce a quelle che ha. Con lost la
+ // risposta non arriva mai, e il telefono resta com'era.
+ chats:[],version:null,
+ async nearby(place=null,{lost}={}){
+  const reply=await this.post('/api/me/nearby',{place,since:this.version}),{data}=reply;
+  if(!data||lost)return reply;
+  this.received=data.chats.length;
+  if(data.order){
+   const all=new Map([...this.chats,...data.chats].map(chat=>[chat.person,chat]));
+   this.chats=data.order.map(person=>all.get(person));
+   assert.ok(this.chats.every(Boolean),'Manca una chat mai ricevuta');
+  }
+  this.version=data.version;
+  return {...reply,data:{...data,chats:this.chats}};
+ },
+ write(person,text,once=code()){return this.post(`/api/people/${person}/note`,{text,code:once})},
  act(person,action,body={}){return this.post(`/api/people/${person}/${action}`,body)}
 });
+
+// Una sola volta per ogni messaggio: chi lo ripete usa lo stesso.
+export const code=()=>randomBytes(16).toString('hex');
 
 const live=async url=>(await fetch(url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
 
@@ -127,6 +144,23 @@ async function check(){
    assert.equal(chat.name,c.name);
    assert.deepEqual(chat.messages.map(m=>m.text),['Ciao','Eccomi']);
   });
+  await step('una risposta persa non fa perdere messaggi',async()=>{
+   const [{person}]=(await a.nearby()).data.chats;
+   assert.equal((await c.write(c.chats[0].person,'Perso')).status,204);
+   await a.nearby(null,{lost:true});
+   assert.equal((await a.nearby()).data.chats[0].messages.at(-1).text,'Perso');
+   assert.equal(a.received,1);
+   // Ricevuto: non viaggia più.
+   assert.equal((await a.nearby()).data.chats[0].person,person);
+   assert.equal(a.received,0);
+  });
+  await step('un messaggio ripetuto con lo stesso codice arriva una volta',async()=>{
+   const [{person}]=a.chats,same=code();
+   for(let n=0;n<3;n++)assert.equal((await a.write(person,'Una volta',same)).status,204);
+   assert.equal((await a.write(person,'Una volta')).status,204);
+   const texts=(await c.nearby()).data.chats[0].messages.map(m=>m.text);
+   assert.deepEqual(texts,['Ciao','Eccomi','Perso','Una volta','Una volta']);
+  });
   await step('la segnalazione blocca, solo chi ha bloccato può sbloccare',async()=>{
    const [{person}]=(await a.nearby()).data.chats,[{person:other}]=(await c.nearby()).data.chats;
    assert.equal((await a.act(person,'report',{reason:'boh'})).status,400);
@@ -139,6 +173,46 @@ async function check(){
    assert.equal((await a.act(person,'unblock')).status,204);
    const after=(await a.nearby()).data;
    assert.deepEqual([after.people.length,after.chats,after.blocked],[1,[],[]]);
+  });
+  await step('esclusione e riammissione con il server acceso',async()=>{
+   const run=(...args)=>command(dir,env,...args);
+   // Nel terminale del server solo il numero, nell'elenco niente messaggi, nel dettaglio tutto.
+   const seen=server.lines.join('\n');
+   assert.match(seen,/SEGNALAZIONE 1 ricevuta/);
+   assert.doesNotMatch(seen,/spam|Nova|Perso|Eccomi/);
+   assert.match(run('segnalazioni'),/^1  \|.*spam.*"Nova"[^]*aperte: 1/);
+   assert.doesNotMatch(run('segnalazioni'),/Perso/);
+   const detail=run('segnalazioni','mostra',1);
+   assert.match(detail,/Ultimo messaggio: "Perso"/);
+   const id=detail.match(/Persona segnalata: (\d+)/)[1];
+   assert.equal((await a.nearby()).data.people.length,1);
+   assert.match(run('escludi',id),/esclusa/);
+   assert.deepEqual((await a.nearby()).data.people,[]);
+   const start=Date.now();
+   while((await titles()).includes(songs[0].title)){
+    assert.ok(Date.now()-start<5000,'Ancora nella pagina');
+    await wait(200);
+   }
+   assert.equal(await c.send(songs[0]),403);
+   assert.equal((await c.nearby(here)).status,403);
+   assert.match(run('esclusi'),new RegExp(`persona ${id}\\n`));
+   assert.match(run('riammetti',id),/riammessa/);
+   assert.equal(await c.send(songs[0]),204);
+   await c.nearby(north(90));
+   assert.equal((await a.nearby()).data.people.length,1);
+   assert.match(run('segnalazioni','chiudi',1),/chiusa/);
+   assert.match(run('segnalazioni'),/aperte: 0/);
+   assert.throws(()=>run('escludi',999999),/Nessuna persona/);
+   // Un altro si esclude, si cancella e torna con la stessa credenziale.
+   const d=phone(server.url,900);
+   assert.equal(await d.send(songs[5]),204);
+   const last=Number(id)+1;
+   assert.match(run('escludi',last),/esclusa/);
+   assert.equal((await d.leave()).status,204);
+   assert.equal(await d.send(songs[5]),403);
+   assert.match(run('esclusi'),/senza profilo/);
+   run('riammetti',last);
+   assert.match(run('esclusi'),/escluse: 0/);
   });
   await step('dati non validi rifiutati senza cambiare l’elenco',async()=>{
    const before=await live(server.url);
@@ -167,6 +241,8 @@ async function check(){
    const after=(await a.nearby()).data;
    assert.deepEqual([after.visible,after.people],[false,[]]);
    assert.deepEqual([after.chats,(await b.nearby()).data.blocked],before);
+   // La versione di prima del riavvio non vale più: arriva tutto.
+   assert.equal(a.received,1);
    assert.equal(await a.send(songs[0]),204);
   });
   await step('il profilo cancellato sparisce e un invio in ritardo non lo ricrea',async()=>{
@@ -191,6 +267,13 @@ async function check(){
    assert.equal(await a.send(songs[1]),204);
    assert.equal(await phone(server.url,300).send(songs[1]),204);
   });
+  await step('senza VYBE_DEMO niente pagina né elenco, il resto funziona',async()=>{
+   await server.stop();
+   server=await start(dir,'0',{...env,VYBE_DEMO:''});
+   a.move(server.url);
+   for(const path of ['/','/app.js','/api/live'])assert.equal((await fetch(server.url+path)).status,404);
+   assert.equal(await a.send(songs[1]),204);
+  });
   console.log('Prova superata');
  }finally{
   await server?.stop();
@@ -202,7 +285,9 @@ async function demo(seconds){
  const port=process.env.VYBE_PORT||'4317';
  let url='http://127.0.0.1:'+port,server;
  // Usa il server già avviato, altrimenti ne avvia uno.
- if(!await live(url).then(Array.isArray,()=>false)){
+ const page=await fetch(url+'/api/live',{signal:AbortSignal.timeout(2500)}).then(r=>r.status,()=>0);
+ if(page===404)throw Error('Il server acceso non mostra la pagina: riavvialo con VYBE_DEMO=1');
+ if(page!==200){
   build('target');
   server=await start('target',port);
   url=server.url;

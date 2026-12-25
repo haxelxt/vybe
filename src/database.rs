@@ -26,10 +26,13 @@ use std::{
 const PATIENCE: Duration = Duration::from_secs(2);
 const RETRY: Duration = Duration::from_secs(2);
 pub const SERVER: &str = "vybe";
+const EXCLUDED: &str = "EXCLUDED";
 
 pub enum Error {
     /// The answer to a request that cannot be satisfied.
     Status(StatusCode),
+    /// Whoever runs the server excluded this person.
+    Excluded,
     Database(sqlx::Error),
     Broken(Broken),
 }
@@ -78,6 +81,7 @@ impl Error {
     pub fn status(&self) -> StatusCode {
         match self {
             Error::Status(status) => *status,
+            Error::Excluded => StatusCode::FORBIDDEN,
             Error::Database(e) if temporary(e) => StatusCode::SERVICE_UNAVAILABLE,
             _ => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -88,6 +92,7 @@ impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Error::Status(status) => write!(f, "{status}"),
+            Error::Excluded => write!(f, "{EXCLUDED}"),
             Error::Database(e) => write!(f, "{e}"),
             Error::Broken(Broken(label)) => write!(
                 f,
@@ -101,6 +106,8 @@ impl IntoResponse for Error {
     fn into_response(self) -> Response {
         match &self {
             Error::Status(_) => {}
+            // Tells it from the other reasons for a 403.
+            Error::Excluded => return (self.status(), EXCLUDED).into_response(),
             Error::Database(e) if temporary(e) => unreachable_database(&self.to_string()),
             _ => eprintln!("ERRORE  {self}"),
         }
@@ -228,6 +235,18 @@ pub async fn sweep(app: &App, now: Now) -> Result<()> {
     {}
     sqlx::query(REPORTS).bind(now.time).execute(&app.db).await?;
     Ok(())
+}
+
+/// The commands run in another process and only touch the database: this is how those
+/// they exclude leave the memory as well.
+pub async fn keep_excluded_out(app: App) {
+    let mut ticks = tokio::time::interval(Duration::from_secs(2));
+    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticks.tick().await;
+        // Without a database nobody is told anything: the next round will do.
+        let _ = profile::drop_excluded(&app).await;
+    }
 }
 
 /// Every minute for the memory, every hour for the database.

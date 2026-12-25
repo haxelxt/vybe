@@ -58,6 +58,8 @@
     <string name="location_off">Location is off</string>
     <string name="location_off_info">Turn it on to find listeners nearby.</string>
     <string name="offline">Server unreachable</string>
+    <string name="excluded">Profile excluded</string>
+    <string name="excluded_info">Whoever runs VYBE has excluded this profile. Other people cannot see you, and notes and chats are not available. You can still delete the profile, but you stay excluded. VYBE checks again only when you reopen it.</string>
     <string name="searching">Finding your location</string>
     <string name="searching_info">This can take a while indoors. It is faster near a window.</string>
     <string name="limited">Too many places too quickly</string>

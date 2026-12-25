@@ -20,6 +20,7 @@ import android.widget.Toast;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.UUID;
 
 /** One person: their song, the first note and, once answered, the chat. */
 public class Talk extends Activity {
@@ -40,10 +41,16 @@ public class Talk extends Activity {
     private List<Object> shown;
     // Stay on screen even if they walk away while a note is being written.
     private Around.Person person;
+    // The last message not confirmed. Sent again with the same code it cannot arrive twice.
+    private String unsent, code;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         id = getIntent().getStringExtra(PERSON);
+        if (state != null) {
+            unsent = state.getString("unsent");
+            code = state.getString("code");
+        }
         LinearLayout root = Look.column(this);
         root.setFitsSystemWindows(true);
 
@@ -108,6 +115,12 @@ public class Talk extends Activity {
         setContentView(root);
     }
 
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("unsent", unsent);
+        state.putString("code", code);
+    }
+
     @Override protected void onResume() {
         super.onResume();
         Around.watch(this, this::render);
@@ -137,7 +150,8 @@ public class Talk extends Activity {
         if (chat != null) Notices.read(this, chat);
         // Opened from a notification, the conversation may still be on its way.
         boolean loading = Around.state() == Around.State.LOADING;
-        List<Object> next = Arrays.asList(chat, person, near == null, loading);
+        boolean excluded = Around.state() == Around.State.EXCLUDED;
+        List<Object> next = Arrays.asList(chat, person, near == null, loading, excluded);
         if (next.equals(shown)) return;
         boolean first = shown == null;
         shown = next;
@@ -162,7 +176,7 @@ public class Talk extends Activity {
         ignore.setVisibility(received ? View.VISIBLE : View.GONE);
         input.setHint(open ? R.string.message : received ? R.string.reply : R.string.note);
         hint.setVisibility(open ? View.GONE : View.VISIBLE);
-        hint.setText(gone && loading ? R.string.syncing : gone ? R.string.gone : waiting ? R.string.note_waiting
+        hint.setText(excluded ? R.string.excluded_info : gone && loading ? R.string.syncing : gone ? R.string.gone : waiting ? R.string.note_waiting
                 : received ? R.string.reply_info : R.string.note_info);
         // No animation on opening: it would undo the scroll of a keyboard that opens by itself.
         if (chat != null) scroll.post(() -> {
@@ -211,10 +225,18 @@ public class Talk extends Activity {
         String text = input.getText().toString().replaceAll("[\\p{Cc}\\p{Z}]+", " ").trim();
         if (text.isEmpty() || !send.isEnabled()) return;
         send.setEnabled(false);
-        Around.write(id, text, code -> {
+        if (!text.equals(unsent)) {
+            unsent = text;
+            code = UUID.randomUUID().toString().replace("-", "");
+        }
+        Around.write(id, text, code, result -> {
             send.setEnabled(true);
-            if (code == 204) input.setText("");
-            else explain(code);
+            if (result == 204) {
+                unsent = null;
+                input.setText("");
+            } else {
+                explain(result);
+            }
         });
     }
 
@@ -261,7 +283,7 @@ public class Talk extends Activity {
     }
 
     private void explain(int code) {
-        Toast.makeText(this, code == 404 ? R.string.gone : code == 409 ? R.string.note_waiting
+        Toast.makeText(this, code == 403 && Device.excluded() ? R.string.excluded : code == 404 ? R.string.gone : code == 409 ? R.string.note_waiting
                 : code == FULL ? R.string.block_full : R.string.failed, Toast.LENGTH_LONG).show();
     }
 }

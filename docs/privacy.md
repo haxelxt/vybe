@@ -20,7 +20,7 @@ Ogni persona ti vede con un ID casuale diverso, che non serve a nessun altro. Se
 
 Lo pseudonimo compare solo a chi è in chat con te, cioè dopo una nota e una risposta.
 
-Nella pagina web, chiunque possa raggiungere il server vede titolo, artista e avatar degli ascolti attivi, dal più recente. Lo pseudonimo e la credenziale non compaiono.
+La pagina web è spenta, salvo quando chi gestisce il server la attiva per una dimostrazione. In quel caso chiunque possa raggiungere il server vede titolo, artista e avatar degli ascolti attivi, dal più recente. Lo pseudonimo e la credenziale non compaiono.
 
 L'anonimato è parziale: l'avatar resta lo stesso tra un brano e l'altro, quindi con pochi partecipanti si può intuire chi ascolta.
 
@@ -32,18 +32,22 @@ Nel database:
 - **Incontri:** chi è comparso nel tuo elenco o ti ha scritto, con il suo ID, l'ora dell'ultima comparsa, l'avatar e l'ultimo brano che hai visto, senza luogo. Permette di bloccare o segnalare anche chi si è allontanato. 30 giorni dall'ultima comparsa, e più a lungo solo con una nota, una chat o un tuo blocco.
 - **Note e chat:** ultimi 50 messaggi per conversazione, senza orario. Spariscono con il blocco o con l'eliminazione di uno dei due profili. Se avevi scritto una nota rimasta senza risposta e poi blocchi la persona, il server ricorda che non puoi mandarne un'altra.
 - **Blocchi:** le due persone, l'avatar, lo pseudonimo se la chat era aperta e l'ultimo brano che avevi visto, per riconoscere chi hai bloccato. Li vedi solo tu. Restano finché non li togli o non cancelli il profilo, anche se uno o entrambi i profili scadono. Fino ad allora resta anche l'hash delle due credenziali, che serve a farli valere.
-- **Segnalazioni:** motivo, data, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Le legge chi gestisce il server; nel terminale compaiono solo numero e motivo. Restano finché sono aperte, poi 90 giorni dalla chiusura. La persona segnalata non viene avvisata. L'ID interno non viene mai inviato ai telefoni.
+- **Segnalazioni:** motivo, data, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Le legge chi gestisce il server; nel terminale del server compare solo che ne è arrivata una, con il suo numero. Restano finché sono aperte, poi 90 giorni dalla chiusura. La persona segnalata non viene avvisata. L'ID interno non viene mai inviato ai telefoni.
+
+- **Codice dei messaggi:** casuale, scelto dal telefono per ogni messaggio, serve a non scriverlo due volte. Sparisce con il messaggio.
+- **Esclusione:** se chi gestisce il server ti esclude, il tuo numero interno e l'hash della credenziale restano finché non ti riammette, anche dopo la cancellazione del profilo. Non resta altro, nemmeno il motivo o la data.
 
 Solo in memoria, quindi mai nei backup e mai dopo un riavvio:
 
 - **Brano attuale:** non è più visibile dopo 100 secondi senza aggiornamenti.
 - **Posizione:** solo l'ultima cella di circa 100 metri. Le coordinate esatte arrivano al server, che le converte subito e non le conserva. Dopo 10 minuti senza aggiornamenti, o subito con la pausa, non compari più negli elenchi. La cella resta fino a circa un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 - **Zone guardate:** le celle che il tuo telefono ha potuto vedere nell'ultima ora, solo per limitare l'esplorazione. Fino a 45 secondi dopo un passaggio resta anche la cella precedente.
+- **Chat già ricevute:** quali chat ha il tuo telefono, con avatar, pseudonimo e numero di messaggi ma senza testi, per inviargli solo le novità. Al massimo 24 ore dopo l'ultima richiesta.
 - **Artisti recenti:** gli ultimi 30, solo per ordinare il tuo elenco. Gli altri non li vedono. Spariscono dopo 24 ore senza usare l'app.
 
 Sul telefono e nel browser:
 
-- **Telefono:** profilo, app scelte e un codice per riconoscere l'ultimo messaggio già letto o notificato restano nelle preferenze dell'app, la chiave nell'Android Keystore. Cancellare il profilo o disinstallare l'app li rimuove.
+- **Telefono:** profilo, app scelte e un codice per riconoscere l'ultimo messaggio già letto o notificato restano nelle preferenze dell'app, la chiave nell'Android Keystore. Cancellare il profilo o disinstallare l'app li rimuove. Se il profilo è escluso, la cancellazione lascia la chiave.
 - **Notifiche:** contengono il testo della nota o del messaggio, e lo pseudonimo se la chat è aperta. Chi guarda lo schermo può leggerle: le impostazioni Android permettono di nascondere il contenuto a telefono bloccato.
 - **Browser:** solo la lingua scelta.
 
@@ -56,6 +60,7 @@ Da **Profilo e app**, poi **Cancella profilo**. Il server elimina subito profilo
 Restano solo:
 
 - i blocchi che altri hanno messo su di te, con l'hash della tua credenziale, che serve a farli valere. L'hash sparisce quando l'ultimo viene tolto;
+- l'eventuale esclusione, con lo stesso hash;
 - le segnalazioni, fatte da te o su di te, con la durata indicata sopra.
 
 Disinstallare l'app non cancella il profilo dal server: resta fino a 12 mesi. I backup fatti prima della cancellazione contengono ancora i dati, finché chi gestisce il server non li elimina.
@@ -72,7 +77,7 @@ Restano in chiaro, e una copia del database li mostra:
 - hash delle credenziali, da cui non si ricava la credenziale;
 - chi ha incontrato chi e quando, con gli ID casuali;
 - chi si è scritto con chi, quanti messaggi, chi ha scritto ciascuno e se una nota è stata ignorata;
-- chi ha bloccato chi;
+- chi ha bloccato chi, e chi è escluso;
 - motivo e date delle segnalazioni, e le due persone coinvolte;
 - la lunghezza dei testi cifrati.
 

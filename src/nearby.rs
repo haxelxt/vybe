@@ -10,6 +10,7 @@ use crate::{
     playback::{Song, Table, valid},
     profile::{Hash, hash, lock},
     reports::Reason,
+    seal::unhex,
 };
 use axum::{
     Json, Router,
@@ -87,6 +88,13 @@ pub struct Around {
     // Too many different cells: nothing to see until some time has passed.
     pub limited: bool,
     pub people: Vec<Person>,
+    /// Names the list of chats the phone has after this answer. It sends it back to get
+    /// only what changed since.
+    pub version: String,
+    /// Every chat there is now, by person, or None if nothing changed. The phone drops
+    /// those that are missing.
+    pub order: Option<Vec<String>>,
+    /// Only those that are new to the phone or changed, with all their messages.
     pub chats: Vec<Chat>,
     pub blocked: Vec<Blocked>,
 }
@@ -214,7 +222,13 @@ impl Table {
 }
 
 impl App {
-    pub async fn around(&self, key: &Hash, place: Option<Cell>, now: Now) -> Result<Around> {
+    pub async fn around(
+        &self,
+        key: &Hash,
+        place: Option<Cell>,
+        since: Option<&str>,
+        now: Now,
+    ) -> Result<Around> {
         let me = self.enter(key, now).await?;
         let mut tx = self.db.begin().await?;
         // From here nobody can block them, or write to them, until the list is ready.
@@ -222,17 +236,21 @@ impl App {
             return Err(StatusCode::NOT_FOUND.into());
         }
         let hidden = blocks::hidden(&mut tx, me.id).await?;
-        let (limited, near) = {
+        let (limited, near, known) = {
             let mut table = self.table.lock().unwrap();
-            table.enter(me.id, me.avatar, me.sharing, now.tick);
-            table.look(me.id, place, &hidden, now.tick)
+            let phone = table.enter(me.id, me.avatar, me.sharing, now.tick);
+            let known = since.and_then(|code| Some((code, phone.updates.since(code)?)));
+            let (limited, near) = table.look(me.id, place, &hidden, now.tick);
+            (limited, near, known)
         };
         let visible = near.is_some();
         let mut near = near.unwrap_or_default();
-        // Whoever is deleting their profile right now is no longer there.
+        // Whoever is deleting their profile right now is no longer there, nor is whoever
+        // was just excluded.
         let ids: Vec<_> = near.iter().map(|p| p.id).collect();
         let existing: HashSet<i64> = sqlx::query_scalar(
-            "SELECT id FROM profiles WHERE id = ANY($1) ORDER BY id FOR KEY SHARE",
+            "SELECT p.id FROM profiles p JOIN accounts a ON a.id = p.id
+             WHERE p.id = ANY($1) AND NOT a.excluded ORDER BY p.id FOR KEY SHARE OF p",
         )
         .bind(ids)
         .fetch_all(&mut *tx)
@@ -256,14 +274,33 @@ impl App {
             artist: p.song.artist,
             affinity: p.affinity,
         });
-        let around = Around {
+        let heads = chats::heads(&mut tx, &self.keys, me.id).await?;
+        let same = known.as_ref().filter(|(_, known)| **known == heads);
+        let same = same.map(|(code, _)| String::from(*code));
+        let changed = heads
+            .iter()
+            .filter(|head| known.as_ref().is_none_or(|(_, k)| !k.contains(head)));
+        let changed = changed.cloned().collect();
+        let mut around = Around {
             visible,
             limited,
             people: people.collect(),
-            chats: chats::list(&mut tx, &self.keys, me.id).await?,
+            version: String::new(),
+            order: None,
+            chats: chats::read(&mut tx, &self.keys, me.id, changed).await?,
             blocked: blocks::list(&mut tx, &self.keys, me.id).await?,
         };
         tx.commit().await?;
+        around.version = match same {
+            Some(code) => code,
+            None => {
+                around.order = Some(heads.iter().map(|head| head.person.clone()).collect());
+                let mut table = self.table.lock().unwrap();
+                // Excluded meanwhile: a version nobody knows, so all of them next time.
+                let phone = table.listeners.get_mut(&me.id);
+                phone.map(|p| p.updates.send(heads)).unwrap_or_default()
+            }
+        };
         Ok(around)
     }
 }
@@ -272,12 +309,16 @@ impl App {
 #[serde(deny_unknown_fields)]
 struct Look {
     place: Option<Cell>,
+    // The version of the last answer that arrived. Without one, all the chats.
+    since: Option<String>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Note {
     text: String,
+    // 32 random digits, the same when the same message is sent again.
+    code: String,
 }
 
 #[derive(Deserialize)]
@@ -292,7 +333,8 @@ async fn around(
     Json(look): Json<Look>,
 ) -> Result<Json<Around>> {
     let key = hash(&headers)?;
-    Ok(Json(app.around(&key, look.place, Now::new()).await?))
+    let since = look.since.as_deref();
+    Ok(Json(app.around(&key, look.place, since, Now::new()).await?))
 }
 
 async fn note(
@@ -302,10 +344,13 @@ async fn note(
     Json(note): Json<Note>,
 ) -> Result<StatusCode> {
     let key = hash(&headers)?;
+    let code = unhex(&note.code).filter(|code| code.len() == 16);
+    let code = code.ok_or(StatusCode::BAD_REQUEST)?;
     if !valid(&note.text, TEXT) {
         return Err(StatusCode::BAD_REQUEST.into());
     }
-    app.write(&key, &person, &note.text, Now::new()).await?;
+    app.write(&key, &person, &note.text, &code, Now::new())
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

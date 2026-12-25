@@ -1,7 +1,7 @@
 // Prova l'app Android vera in un emulatore, con un lettore musicale finto e il server locale.
 //   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
 //   node tests/emulatore.mjs --altro   apre un secondo telefono sullo stesso server, per provare note e chat
-//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 11 minuti
+//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 18 minuti
 // Android 16 (API 36). VYBE_API=35 usa una versione precedente, se la sua immagine è installata.
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
-import {build as buildServer,isolated,start} from './server.mjs';
+import {bridge as connectBridge} from './ponte.mjs';
+import {build as buildServer,command,isolated,start} from './server.mjs';
 import {here,north,phone} from './simula.mjs';
 
 const option=process.argv[2];
@@ -168,7 +169,7 @@ function strings(){
  return Object.fromEntries(Array.from(xml.matchAll(/<string name="([^"]+)">([^<]*)</g),m=>[m[1],m[2]]));
 }
 
-async function check(server){
+async function check(server,bridge){
  const t=strings();
  const live=async()=>(await fetch(server.url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
  const shows=async(song,seconds)=>until(song?'brano '+song.title:'elenco vuoto',async()=>{
@@ -240,6 +241,65 @@ async function check(server){
    screenshot('chat');
    await tap(t.back);
   });
+  const texts=async()=>(await friend.nearby()).data.chats[0].messages.map(m=>m.text);
+  const notes=()=>bridge.seen.filter(r=>r.path.endsWith('/note'));
+  await step('i messaggi non aspettano il polling e restano in ordine',async()=>{
+   await tap('Wait');
+   bridge.set({slow:2200});
+   const sent=[];
+   // Con una sola fila un messaggio non arriverebbe mai mentre un aggiornamento è in corso.
+   while(sent.length<3||!notes().slice(-sent.length).some(r=>r.polling)){
+    assert.ok(sent.length<12,'Nessun messaggio durante un aggiornamento');
+    sent.push('Numero'+(sent.length+1));
+    const before=notes().length;
+    await tap(t.message);
+    shell('input','text',sent.at(-1));
+    await tap(t.send);
+    await until('messaggio inviato',()=>notes().length>before);
+   }
+   bridge.set({slow:0});
+   await until('messaggi arrivati',async()=>(await texts()).length===2+sent.length);
+   assert.deepEqual(await texts(),['Ciao','Eccomi',...sent]);
+  });
+  await step('risposta persa: si ripete l’invio e il messaggio resta uno',async()=>{
+   const before=await texts();
+   bridge.set({lose:'/note'});
+   await tap(t.message);
+   shell('input','text','Unico');
+   const first=notes().length;
+   await tap(t.send);
+   await until('messaggio arrivato, risposta persa',async()=>(await texts()).length===before.length+1);
+   await wait(3500);
+   assert.ok(nodes().some(n=>n.text==='Unico'&&n.class.endsWith('EditText')),'Il testo non è più da inviare');
+   await tap(t.send);
+   await until('invio confermato',()=>notes().length>=first+2&&!!find(t.message));
+   const [one,two]=notes().slice(first).map(r=>JSON.parse(r.body));
+   assert.deepEqual(one,two);
+   assert.deepEqual(await texts(),[...before,'Unico']);
+  });
+  await step('l’app rimanda la versione delle chat che ha già',async()=>{
+   await until('aggiornamento con la versione',()=>JSON.parse(bridge.seen.filter(r=>r.path.endsWith('/nearby')).at(-1).body).since);
+   await tap(t.back);
+  });
+  await step('server muto: i tentativi si diradano, poi si riparte',async()=>{
+   const start=Date.now();
+   bridge.set({down:true});
+   await wait(50000);
+   const times=bridge.seen.filter(r=>r.at>start&&r.path.endsWith('/nearby')).map(r=>r.at);
+   const gaps=times.slice(1).map((at,n)=>Math.round((at-times[n])/1000));
+   console.log('  secondi tra i tentativi: '+gaps.join(', '));
+   assert.ok(gaps.length>=3&&gaps.length<=8,String(gaps));
+   assert.ok(gaps.at(-1)>=gaps[0]*3,String(gaps));
+   bridge.set({down:false});
+   shell('input','keyevent','HOME');
+   openApp(); // Riaprire VYBE non aspetta il prossimo tentativo.
+   await until('di nuovo attiva',()=>!!find(t.nearby)&&!find(t.offline),20);
+   for(const [p,song,place] of [[friend,{title:'Wait',artist:'M83'},north(30)],[stranger,{title:'Dreams',artist:'Fleetwood Mac'},north(60)]]){
+    assert.equal(await p.send(song),204);
+    await p.nearby(place);
+   }
+   await until('persone di nuovo visibili',()=>!!find('Dreams'),40);
+  });
   await step('segnalazione con blocco, poi sblocco dal profilo',async()=>{
    const song={title:'Dreams',artist:'Fleetwood Mac'};
    assert.equal(await stranger.send(song),204);
@@ -305,8 +365,8 @@ async function check(server){
    await wait(3000);
    assert.equal((await live())[0]?.title,two.title);
    await shows(null,110);
-   connect(server.url);
-   await shows(one,30);
+   connect(bridge.url);
+   await shows(one,160); // Dopo tanti tentativi falliti l'attesa arriva a due minuti.
   });
   await step('pausa e ripresa da VYBE',async()=>{
    // Dopo il riavvio del processo i messaggi già letti non tornano come notifiche.
@@ -337,11 +397,36 @@ async function check(server){
    await server.stop();
    Object.assign(server,await start('target/emulatore','0',own.env));
    friend.move(server.url);
-   connect(server.url);
+   bridge.set({target:server.url});
    assert.deepEqual(await live(),[]);
    await shows(one,60);
    assert.equal((await friend.nearby()).data.chats.length,1);
    await until('chat ancora aperta',()=>!!find(friend.name),20);
+  });
+  const moderate=(...args)=>command('target/emulatore',own.env,...args);
+  const reopen=()=>{shell('input','keyevent','HOME');openApp()};
+  await step('esclusione con l’app aperta: messaggio chiaro e nessun tentativo',async()=>{
+   assert.match(moderate('escludi',1),/esclusa/); // La prima persona registrata.
+   await until('spiegazione',()=>!!find(t.excluded),20);
+   screenshot('escluso');
+   assert.deepEqual(await live(),[]);
+   await wait(2000);
+   const before=bridge.seen.length;
+   player(two);
+   await wait(60000);
+   assert.deepEqual(bridge.seen.slice(before).map(r=>r.path),[]);
+   // Riaprire ricontrolla una volta.
+   reopen();
+   await until('ancora esclusa',()=>bridge.seen.length>before&&!!find(t.excluded));
+   await wait(10000);
+   assert.ok(bridge.seen.length-before<=2,JSON.stringify(bridge.seen.slice(before)));
+   assert.match(moderate('riammetti',1),/riammessa/);
+   reopen();
+   await shows(two,30);
+   await until('chat di nuovo presente',()=>!!find(friend.name),20);
+   player(one);
+   await shows(one);
+   openApp();
   });
   await step('cancellazione del profilo: solo dopo la conferma del server',async()=>{
    const erase=async()=>{
@@ -356,7 +441,7 @@ async function check(server){
    // Senza conferma non cambia nulla, né sul server né sul telefono.
    assert.equal((await friend.nearby()).data.chats.length,1);
    assert.ok(prefs().includes('name="adult"'));
-   connect(server.url);
+   connect(bridge.url);
    await shows(one,60);
    await erase();
    await until('ritorno alla registrazione',()=>!!find(t.intro)&&!!find(t.adult));
@@ -384,6 +469,27 @@ async function check(server){
    await until('Intorno a te',()=>!!find(t.nearby));
    assert.ok(!find(friend.name));
   });
+  await step('un profilo escluso si può cancellare, ma l’esclusione resta',async()=>{
+   const id=5; // Dopo i tre telefoni finti e la prima registrazione.
+   assert.match(moderate('escludi',id),/esclusa/);
+   await until('spiegazione',()=>!!find(t.excluded),20);
+   await tap(t.profile);
+   await tap(t.delete);
+   await until('conferma della cancellazione',()=>!!find(t.delete_title));
+   await tap('button1');
+   await until('ritorno alla registrazione',()=>!!find(t.intro));
+   assert.match(moderate('esclusi'),/persona 5 .*senza profilo/);
+   await tap(t.adult);
+   await tap(t.name);
+   shell('input','text','Terzo');
+   await tap('Deezer');
+   await tap(t.enable);
+   await until('ancora esclusa',()=>!!find(t.excluded),20);
+   assert.deepEqual(await live(),[]);
+   moderate('riammetti',id);
+   reopen();
+   await until('riammessa',async()=>(await live()).length===1,30);
+  });
   await step('permesso revocato',async()=>{
    shell('cmd','notification','disallow_listener',LISTENER);
    await shows(null);
@@ -391,6 +497,7 @@ async function check(server){
   console.log('Prova superata');
  }catch(error){
   try{
+   fs.writeFileSync('target/emulatore/richieste.log',bridge.seen.map(r=>JSON.stringify(r)).join('\n'));
    screenshot('errore');
    fs.writeFileSync('target/emulatore/errore.log',execFileSync(adbPath,['-s',serial,'logcat','-d','-t','2000'],{env,maxBuffer:1<<26}));
    console.error('Schermata e registro in target/emulatore');
@@ -402,7 +509,8 @@ async function check(server){
 build();
 // A mano si può usare un server già avviato, per esempio insieme a simula.mjs.
 const local='http://127.0.0.1:'+(process.env.VYBE_PORT||'4317');
-const ready=!auto&&await fetch(local+'/api/live',{signal:AbortSignal.timeout(2500)}).then(r=>r.ok,()=>false);
+// Senza credenziale risponde 401, con o senza la pagina web.
+const ready=!auto&&await fetch(local+'/api/me/playback',{signal:AbortSignal.timeout(2500)}).then(r=>r.status===401,()=>false);
 if(other&&!ready){
  console.error('Avvia prima node tests/emulatore.mjs, che tiene acceso il server.');
  process.exit(1);
@@ -410,12 +518,13 @@ if(other&&!ready){
 // La prova automatica non tocca il database di chi la esegue.
 const own=auto?await isolated('target/emulatore'):null;
 const server=ready?{url:local,stop:async()=>{}}:await start('target/emulatore',auto?'0':new URL(local).port,own?.env);
+const link=auto?await connectBridge(server.url):null;
 let emulator;
 try{
  console.log('Avvio dell’emulatore…');
  emulator=await startEmulator();
- install(server.url);
- if(auto)await check(server);
+ install(link?.url??server.url);
+ if(auto)await check(server,link);
  else{
   openApp();
   console.log(`Pagina: ${server.url}\nNell’emulatore: configura VYBE scegliendo Deezer, poi apri "Lettore finto".\nChiudi la finestra dell’emulatore o premi Ctrl+C per uscire.`);
@@ -423,6 +532,7 @@ try{
  }
 }finally{
  await emulator?.stop();
+ await link?.stop();
  await server.stop();
  own?.drop();
 }

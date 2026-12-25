@@ -8,8 +8,8 @@ import path from 'node:path';
 
 const exe=process.platform==='win32'?'.exe':'';
 
-export function build(dir){
- execFileSync('cargo',['build','--locked','--bin','vybe','--example','database','--target-dir',dir],{stdio:'inherit'});
+export function build(dir,...options){
+ execFileSync('cargo',['build','--locked','--bin','vybe','--example','database','--target-dir',dir,...options],{stdio:'inherit'});
 }
 
 export async function isolated(dir){
@@ -25,12 +25,18 @@ export async function isolated(dir){
  }};
 }
 
-export async function start(dir,port,env={}){
- const server=spawn(dir+'/debug/vybe'+exe,[],
-  {env:{...process.env,...env,VYBE_PORT:port},windowsHide:true,stdio:['ignore','pipe','inherit']});
- const stopped=once(server,'exit');
- const [line]=await Promise.race([once(createInterface({input:server.stdout}),'line'),stopped]);
+// Un comando di chi gestisce il server, dato mentre è acceso. Restituisce quello che scrive.
+export const command=(dir,env,...args)=>execFileSync(dir+'/debug/vybe'+exe,args.map(String),
+ {env:{...process.env,...env},encoding:'utf8',stdio:['ignore','pipe','pipe']});
+
+// Con la pagina web, che serve a quasi tutte le prove. In lines, quello che compare nel terminale.
+export async function start(dir,port,env={},kind='debug'){
+ const server=spawn(`${dir}/${kind}/vybe${exe}`,[],
+  {env:{...process.env,VYBE_DEMO:'1',...env,VYBE_PORT:port},windowsHide:true,stdio:['ignore','pipe','inherit']});
+ const stopped=once(server,'exit'),lines=[];
+ const output=createInterface({input:server.stdout}).on('line',line=>lines.push(line));
+ const [line]=await Promise.race([once(output,'line'),stopped]);
  const url=String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
  if(!url)throw Error('Il server non si è avviato: vedi il messaggio qui sopra');
- return {url,stop:async()=>{if(server.exitCode===null&&!server.signalCode)server.kill();await stopped}};
+ return {url,lines,stop:async()=>{if(server.exitCode===null&&!server.signalCode)server.kill();await stopped}};
 }
