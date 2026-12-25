@@ -216,7 +216,7 @@ stateDiagram-v2
 - **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono o chi è bloccato cancella il suo. Il limite è di 200 blocchi a persona: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
 - **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. Chi è stato bloccato in due incontri con ID diversi compare due volte e va sbloccato due volte: unire le voci rivelerebbe che è la stessa persona. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
 - **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server la salva, cifrata, con motivo, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio; nel terminale compare solo il numero. Non esclude nessuno da sola: decide chi gestisce il server, con i comandi in [Moderazione](#moderazione).
-- **Segnalazioni ripetute.** Finché ne resta una aperta della stessa persona contro la stessa persona, il server ne aggiunge un'altra solo se c'è un messaggio non ancora allegato; quelle già salvate non cambiano, quindi un motivo diverso senza un messaggio nuovo non viene registrato. Ognuno può farne al massimo 20 nuove in 24 ore, contando anche quelle chiuse: oltre, la persona viene solo bloccata e il suo ultimo messaggio va perso. L'app riceve sempre la stessa risposta. Chi cancella il profilo e si registra di nuovo riparte da zero: per impedirlo servono i limiti alle iscrizioni.
+- **Segnalazioni ripetute.** Finché ne resta una aperta della stessa persona contro la stessa persona, il server ne aggiunge un'altra solo se il motivo non è ancora tra quelle aperte o se c'è un messaggio non ancora allegato; quelle già salvate non cambiano. Ognuno può farne al massimo 20 nuove in 24 ore, contando anche quelle chiuse: oltre, la persona viene solo bloccata, e motivo e ultimo messaggio vanno persi. L'app riceve sempre la stessa risposta. Chi cancella il profilo e si registra di nuovo riparte da zero: per impedirlo servono i limiti alle iscrizioni.
 - **Cancellazione del profilo.** Da **Profilo e app**, in fondo. Vedi [Dati e cifratura](#cancellazione-del-profilo).
 
 ### Traffico e rete
@@ -305,7 +305,7 @@ Il comando aggiunge una chiave nuova al file, cifra di nuovo tutto e toglie la v
 I comandi funzionano anche con il server acceso, da un altro terminale con le stesse `DATABASE_URL` e `VYBE_KEY_FILE`:
 
 ```powershell
-cargo run --locked -- segnalazioni           # quelle aperte, con il numero della persona
+cargo run --locked -- segnalazioni           # quelle aperte, con il numero della persona. Prima "sembra minorenne"
 cargo run --locked -- segnalazioni mostra 3  # tutto, compreso l'ultimo messaggio
 cargo run --locked -- segnalazioni chiudi 3  # verrà eliminata dopo 90 giorni
 cargo run --locked -- escludi 12             # la persona 12

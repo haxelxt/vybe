@@ -357,6 +357,43 @@ async fn a_thousand_reports_of_one_person_make_one(db: PgPool) {
     assert_eq!(count(&db, "reports").await, 1);
 }
 
+// Spam must not hide that somebody seems a minor, and neither may be repeated.
+#[sqlx::test]
+async fn a_thousand_reports_with_every_reason_make_one_each(db: PgPool) {
+    const REASONS: [&str; 4] = ["spam", "minor", "harassment", "other"];
+    let mut app = App::test(db.clone()).await;
+    app.db = pool(&db);
+    let server = crate::router(app.clone(), true);
+    let known = handles(&server).await;
+    let path = format!("/api/people/{}/report", known[&(0, 1)].as_str().unwrap());
+    for (reason, rows) in [("spam", 1), ("minor", 2)] {
+        let answer = call(&server, "a", "POST", &path, json!({"reason":reason})).await;
+        assert_eq!(answer, (204, Value::Null));
+        assert_eq!(count(&db, "reports").await, rows, "{reason}");
+    }
+    let tasks: Vec<_> = (0..10)
+        .map(|_| {
+            let (server, path) = (crate::router(app.twin(), true), path.clone());
+            tokio::spawn(async move {
+                for n in 0..100 {
+                    let body = json!({"reason":REASONS[n % 4]});
+                    let answer = call(&server, "a", "POST", &path, body).await;
+                    assert_eq!(answer, (204, Value::Null));
+                }
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    let reasons: Vec<String> = sqlx::query_scalar("SELECT reason FROM reports ORDER BY reason")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(reasons, ["harassment", "minor", "other", "spam"]);
+    assert_eq!(count(&db, "blocks").await, 1);
+}
+
 async fn quoted(app: &App) -> Vec<String> {
     let mut db = app.db.acquire().await.unwrap();
     let open = ok(reports::list(&mut db, &app.keys, None).await);
@@ -365,13 +402,13 @@ async fn quoted(app: &App) -> Vec<String> {
 }
 
 #[sqlx::test]
-async fn only_a_new_message_makes_another_report(db: PgPool) {
+async fn only_a_new_message_or_reason_makes_another_report(db: PgPool) {
     let now = Now::new();
     let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
     let b = who(&app, A, B).await;
     let report = async |reason| ok(app.report(&A, &b, reason, now).await);
     assert_eq!(report(Reason::Spam).await, (Some(1), Ok(())));
-    assert_eq!(report(Reason::Minor).await, (None, Ok(())));
+    assert_eq!(report(Reason::Spam).await, (None, Ok(())));
     assert_eq!(quoted(&app).await, ["nessuno"]);
     // The same words twice are still two messages.
     for (number, text) in [(2, "Offesa"), (3, "Offesa"), (4, "Altra")] {
@@ -404,6 +441,31 @@ async fn only_a_new_message_makes_another_report(db: PgPool) {
         assert!(ok(reports::close_report(&mut one, number, now).await));
         assert_eq!(report(Reason::Spam).await, (next, Ok(())));
     }
+    // Another reason needs no message. Once it is closed, it can be given again.
+    assert_eq!(report(Reason::Minor).await, (Some(8), Ok(())));
+    assert_eq!(report(Reason::Minor).await, (None, Ok(())));
+    assert!(ok(reports::close_report(&mut one, 8, now).await));
+    assert_eq!(report(Reason::Spam).await, (None, Ok(())));
+    assert_eq!(report(Reason::Minor).await, (Some(9), Ok(())));
+}
+
+#[sqlx::test]
+async fn open_reports_about_minors_come_first(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
+    look(&app, A, None, now).await;
+    for other in [B, C] {
+        let handle = who(&app, A, other).await;
+        for reason in [Reason::Spam, Reason::Minor, Reason::Other] {
+            assert_eq!(ok(app.report(&A, &handle, reason, now).await).1, Ok(()));
+        }
+    }
+    let mut one = db.acquire().await.unwrap();
+    let open = ok(reports::list(&mut one, &app.keys, None).await);
+    let lines: Vec<_> = open.iter().map(|r| r.summary()).collect();
+    let numbers: Vec<_> = lines.iter().map(|l| l.split(' ').next().unwrap()).collect();
+    assert_eq!(numbers, ["2", "5", "1", "3", "4", "6"]);
+    assert!(lines[..2].iter().all(|l| l.contains("sembra minorenne")));
 }
 
 // Without room for the block the conversation stays, and its last message with it.
@@ -424,6 +486,15 @@ async fn a_message_already_reported_is_not_new_even_if_it_is_still_there(db: PgP
         assert_eq!(ok(app.report(&A, &b, Reason::Spam, now).await).0, None);
     }
     assert_eq!(quoted(&app).await, ["\"Offesa\"", "\"Altra\""]);
+    // With another reason it is quoted there as well, then both are known.
+    for (reason, expected) in [
+        (Reason::Other, Some(3)),
+        (Reason::Other, None),
+        (Reason::Spam, None),
+    ] {
+        assert_eq!(ok(app.report(&A, &b, reason, now).await).0, expected);
+    }
+    assert_eq!(quoted(&app).await[2], "\"Altra\"");
 }
 
 // Many people reported at the same time, each request on a different server.
@@ -453,6 +524,19 @@ async fn beyond_twenty_a_day_reports_only_block(db: PgPool) {
     assert_eq!(report(2..=26, now).await, reports::PER_DAY);
     assert_eq!(count(&db, "reports").await, reports::PER_DAY);
     assert_eq!(count(&db, "blocks").await, 25);
+    // Nor does another reason, for somebody already reported.
+    let person: i64 = sqlx::query_scalar("SELECT person FROM reports LIMIT 1")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    for n in 2..=26 {
+        if id(&app, [n; 32]).await == person {
+            let handle = who(&app, A, [n; 32]).await;
+            let answer = ok(app.report(&A, &handle, Reason::Minor, now).await);
+            assert_eq!(answer, (None, Ok(())));
+        }
+    }
+    assert_eq!(count(&db, "reports").await, reports::PER_DAY);
     // Closing them does not make room, only time does.
     let mut one = db.acquire().await.unwrap();
     for report in 1..=reports::PER_DAY {

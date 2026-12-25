@@ -61,16 +61,18 @@ async fn wanted(
     db: &mut PgConnection,
     reporter: i64,
     person: i64,
+    reason: Reason,
     quote: Option<&Quote>,
     now: Now,
 ) -> Result<bool> {
-    // Without a message any open report is enough, otherwise one with that message.
+    // Reason and message may already be in two different reports. Without open ones
+    // both are null.
     Ok(sqlx::query_scalar(
-        "SELECT NOT EXISTS (SELECT 1 FROM reports
-                WHERE reporter = $1 AND person = $2 AND closed_at IS NULL
-                AND ($3::bigint IS NULL OR chat = $3 AND number = $4))
+        "SELECT NOT coalesce(bool_or(reason = $7)
+                AND ($3::bigint IS NULL OR bool_or(chat = $3 AND number = $4)), false)
             AND (SELECT count(*) FROM reports
-                WHERE reporter = $1 AND created_at > $5 - interval '24 hours') < $6",
+                WHERE reporter = $1 AND created_at > $5 - interval '24 hours') < $6
+         FROM reports WHERE reporter = $1 AND person = $2 AND closed_at IS NULL",
     )
     .bind(reporter)
     .bind(person)
@@ -78,6 +80,7 @@ async fn wanted(
     .bind(quote.map(|q| q.number))
     .bind(now.time)
     .bind(PER_DAY)
+    .bind(reason.code())
     .fetch_one(db)
     .await?)
 }
@@ -196,7 +199,7 @@ impl App {
         let tx = &mut meeting.tx;
         // Read before the block deletes the conversation.
         let quote = last_of(tx, &self.keys, person, me).await?;
-        let id = match wanted(tx, me, person, quote.as_ref(), now).await? {
+        let id = match wanted(tx, me, person, reason, quote.as_ref(), now).await? {
             true => Some(save(tx, &self.keys, (me, person), reason, quote.as_ref(), now).await?),
             false => None,
         };
@@ -265,7 +268,7 @@ Ultimo messaggio: {text}",
     }
 }
 
-/// The open ones, or a single one even if closed.
+/// The open ones, those about minors first, or a single one even if closed.
 pub async fn list(db: &mut PgConnection, keys: &Keys, only: Option<i64>) -> Result<Vec<Report>> {
     type Row = (
         i64,
@@ -283,7 +286,8 @@ pub async fn list(db: &mut PgConnection, keys: &Keys, only: Option<i64>) -> Resu
         "SELECT r.id, created_at, closed_at, reason, person, reporter,
              coalesce(a.excluded, false), name, text, key
          FROM reports r LEFT JOIN accounts a ON a.id = r.person
-         WHERE r.id = $1 OR $1 IS NULL AND closed_at IS NULL ORDER BY r.id",
+         WHERE r.id = $1 OR $1 IS NULL AND closed_at IS NULL
+         ORDER BY reason <> 'minor', r.id",
     )
     .bind(only)
     .fetch_all(db)

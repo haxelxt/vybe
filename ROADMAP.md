@@ -40,7 +40,7 @@
 - [x] Interruzioni del database: 503 e ripresa senza riavvio.
 - [x] Limite di profili configurabile, 10000 al posto di 256, con avviso all'80%.
 - [x] Archivio delle segnalazioni, con comandi per leggerle e chiuderle.
-- [x] Segnalazioni senza doppioni, salvo un messaggio nuovo, e al massimo 20 al giorno per persona. Provato con 1000 richieste, 10 alla volta.
+- [x] Segnalazioni senza doppioni, salvo un motivo o un messaggio nuovo, e al massimo 20 al giorno per persona. Nell'elenco prima quelle su possibili minorenni. Provato con 1000 richieste, 10 alla volta.
 - [x] Esclusione e riammissione di un profilo con il server acceso. Resta anche dopo la cancellazione del profilo.
 - [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 126 byte.
 - [x] Messaggi che non aspettano il polling, in ordine e senza doppioni se si ripete l'invio.
