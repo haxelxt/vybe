@@ -2,7 +2,7 @@
 use crate::{
     app::App,
     blocks::{Block, Full, add},
-    chats::{Meeting, between, close, last_of},
+    chats::{Meeting, Quote, between, close, last_of},
     contacts::retire,
     database::Result,
     now::Now,
@@ -13,6 +13,9 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use time::OffsetDateTime;
+
+// New reports by the same person in 24 hours. Beyond this they only block.
+pub const PER_DAY: i64 = 20;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -50,6 +53,66 @@ async fn nickname(db: &mut PgConnection, keys: &Keys, id: i64) -> Result<(String
             .fetch_one(db)
             .await?;
     Ok((keys.open(key, Place::Name(id), &name)?, avatar as u8))
+}
+
+// Whether a report would tell anything that an open one does not, within the limit.
+// The profile of the reporter must be locked: nobody else may be adding theirs.
+async fn wanted(
+    db: &mut PgConnection,
+    reporter: i64,
+    person: i64,
+    quote: Option<&Quote>,
+    now: Now,
+) -> Result<bool> {
+    // Without a message any open report is enough, otherwise one with that message.
+    Ok(sqlx::query_scalar(
+        "SELECT NOT EXISTS (SELECT 1 FROM reports
+                WHERE reporter = $1 AND person = $2 AND closed_at IS NULL
+                AND ($3::bigint IS NULL OR chat = $3 AND number = $4))
+            AND (SELECT count(*) FROM reports
+                WHERE reporter = $1 AND created_at > $5 - interval '24 hours') < $6",
+    )
+    .bind(reporter)
+    .bind(person)
+    .bind(quote.map(|q| q.chat))
+    .bind(quote.map(|q| q.number))
+    .bind(now.time)
+    .bind(PER_DAY)
+    .fetch_one(db)
+    .await?)
+}
+
+// A new row every time: what an earlier report quotes exists nowhere else.
+async fn save(
+    db: &mut PgConnection,
+    keys: &Keys,
+    (reporter, person): (i64, i64),
+    reason: Reason,
+    quote: Option<&Quote>,
+    now: Now,
+) -> Result<i64> {
+    let (name, _) = nickname(db, keys, person).await?;
+    let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('reports', 'id'))")
+        .fetch_one(&mut *db)
+        .await?;
+    sqlx::query(
+        "INSERT INTO reports
+             (id, reporter, person, reason, created_at, name, text, key, chat, number)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+    )
+    .bind(id)
+    .bind(reporter)
+    .bind(person)
+    .bind(reason.code())
+    .bind(now.time)
+    .bind(keys.seal(Place::ReportedName(id), &name))
+    .bind(quote.map(|q| keys.seal(Place::ReportedText(id), &q.text)))
+    .bind(keys.latest())
+    .bind(quote.map(|q| q.chat))
+    .bind(quote.map(|q| q.number))
+    .execute(db)
+    .await?;
+    Ok(id)
 }
 
 // Within the transaction of the meeting, which the caller still has to commit.
@@ -119,41 +182,30 @@ impl App {
         Ok(())
     }
 
-    /// The number of the report, and whether the person could be blocked too.
+    /// The number of the report, if a new one was needed, and whether the person could
+    /// be blocked too. The phone is only told the second.
     pub async fn report(
         &self,
         key: &Hash,
         handle: &str,
         reason: Reason,
         now: Now,
-    ) -> Result<(i64, std::result::Result<(), Full>)> {
+    ) -> Result<(Option<i64>, std::result::Result<(), Full>)> {
         let mut meeting = self.meeting(key, handle, now).await?;
         let (me, person) = (meeting.me.id, meeting.contact.person);
         let tx = &mut meeting.tx;
         // Read before the block deletes the conversation.
-        let text = last_of(tx, &self.keys, person, me).await?;
-        let (name, _) = nickname(tx, &self.keys, person).await?;
-        let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('reports', 'id'))")
-            .fetch_one(&mut **tx)
-            .await?;
-        sqlx::query(
-            "INSERT INTO reports (id, reporter, person, reason, created_at, name, text, key)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-        )
-        .bind(id)
-        .bind(me)
-        .bind(person)
-        .bind(reason.code())
-        .bind(now.time)
-        .bind(self.keys.seal(Place::ReportedName(id), &name))
-        .bind(text.map(|text| self.keys.seal(Place::ReportedText(id), &text)))
-        .bind(self.keys.latest())
-        .execute(&mut **tx)
-        .await?;
+        let quote = last_of(tx, &self.keys, person, me).await?;
+        let id = match wanted(tx, me, person, quote.as_ref(), now).await? {
+            true => Some(save(tx, &self.keys, (me, person), reason, quote.as_ref(), now).await?),
+            false => None,
+        };
         let blocked = block_met(&mut meeting, &self.keys).await?;
         meeting.tx.commit().await?;
         // Only that there is one: what it says stays sealed in the database.
-        println!("SEGNALAZIONE {id} ricevuta");
+        if let Some(id) = id {
+            println!("SEGNALAZIONE {id} ricevuta");
+        }
         Ok((id, blocked))
     }
 }

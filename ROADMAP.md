@@ -40,6 +40,7 @@
 - [x] Interruzioni del database: 503 e ripresa senza riavvio.
 - [x] Limite di profili configurabile, 10000 al posto di 256, con avviso all'80%.
 - [x] Archivio delle segnalazioni, con comandi per leggerle e chiuderle.
+- [x] Segnalazioni senza doppioni, salvo un messaggio nuovo, e al massimo 20 al giorno per persona. Provato con 1000 richieste, 10 alla volta.
 - [x] Esclusione e riammissione di un profilo con il server acceso. Resta anche dopo la cancellazione del profilo.
 - [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 126 byte.
 - [x] Messaggi che non aspettano il polling, in ordine e senza doppioni se si ripete l'invio.
@@ -57,7 +58,7 @@
 - [ ] Dominio. Il server oggi rifiuta ogni `Host` diverso da `localhost` e `127.0.0.1`: va reso configurabile.
 - [ ] HTTPS, con certificato rinnovato da solo.
 - [ ] Accesso con Google, accanto alla credenziale per installazione. L'identità interna è già separata.
-- [ ] Limiti alle iscrizioni e di frequenza: oggi chi crea installazioni in serie aggira esclusione, blocchi e limite all'esplorazione.
+- [ ] Limiti alle iscrizioni e di frequenza: oggi chi crea installazioni in serie aggira esclusione, blocchi e limiti a esplorazione e segnalazioni.
 - [ ] Notifiche push, al posto del controllo ogni 30 secondi in background.
 - [ ] Termini d'uso, da accettare alla registrazione, e informativa privacy per gli utenti.
 - [ ] Controllo legale: maggiore età, dati di posizione, conservazione delle segnalazioni, contenuti e moderazione.

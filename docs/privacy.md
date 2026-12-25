@@ -32,7 +32,7 @@ Nel database:
 - **Incontri:** chi è comparso nel tuo elenco o ti ha scritto, con il suo ID, l'ora dell'ultima comparsa, l'avatar e l'ultimo brano che hai visto, senza luogo. Permette di bloccare o segnalare anche chi si è allontanato. 30 giorni dall'ultima comparsa, e più a lungo solo con una nota, una chat o un tuo blocco.
 - **Note e chat:** ultimi 50 messaggi per conversazione, senza orario. Spariscono con il blocco o con l'eliminazione di uno dei due profili. Se avevi scritto una nota rimasta senza risposta e poi blocchi la persona, il server ricorda che non puoi mandarne un'altra.
 - **Blocchi:** le due persone, l'avatar, lo pseudonimo se la chat era aperta e l'ultimo brano che avevi visto, per riconoscere chi hai bloccato. Li vedi solo tu. Restano finché non li togli o non cancelli il profilo, anche se uno o entrambi i profili scadono. Fino ad allora resta anche l'hash delle due credenziali, che serve a farli valere.
-- **Segnalazioni:** motivo, data, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Le legge chi gestisce il server; nel terminale del server compare solo che ne è arrivata una, con il suo numero. Restano finché sono aperte, poi 90 giorni dalla chiusura. La persona segnalata non viene avvisata. L'ID interno non viene mai inviato ai telefoni.
+- **Segnalazioni:** motivo, data, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio, con i numeri interni di chat e messaggio, che servono a non salvarlo due volte. Le legge chi gestisce il server; nel terminale del server compare solo che ne è arrivata una, con il suo numero. Restano finché sono aperte, poi 90 giorni dalla chiusura. La persona segnalata non viene avvisata. Una segnalazione ripetuta senza un messaggio nuovo, o oltre le 20 in 24 ore, blocca la persona ma non viene salvata. L'ID interno non viene mai inviato ai telefoni.
 
 - **Codice dei messaggi:** casuale, scelto dal telefono per ogni messaggio, serve a non scriverlo due volte. Sparisce con il messaggio.
 - **Esclusione:** se chi gestisce il server ti esclude, il tuo numero interno e l'hash della credenziale restano finché non ti riammette, anche dopo la cancellazione del profilo. Non resta altro, nemmeno il motivo o la data.
@@ -78,7 +78,7 @@ Restano in chiaro, e una copia del database li mostra:
 - chi ha incontrato chi e quando, con gli ID casuali;
 - chi si è scritto con chi, quanti messaggi, chi ha scritto ciascuno e se una nota è stata ignorata;
 - chi ha bloccato chi, e chi è escluso;
-- motivo e date delle segnalazioni, e le due persone coinvolte;
+- motivo e date delle segnalazioni, le due persone coinvolte e i numeri interni di chat e messaggio;
 - la lunghezza dei testi cifrati.
 
 Le persone vi compaiono con un numero interno, non con lo pseudonimo. Nessuna posizione è nel database.

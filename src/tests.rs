@@ -294,6 +294,7 @@ async fn a_report_blocks_and_quotes_only_the_reported(db: PgPool) {
     }
     let b = who(&app, A, B).await;
     let (number, done) = ok(app.report(&A, &b, Reason::Harassment, now).await);
+    let number = number.unwrap();
     assert_eq!(done, Ok(()));
     let mut one = db.acquire().await.unwrap();
     let open = ok(reports::list(&mut one, &app.keys, None).await);
@@ -331,6 +332,144 @@ async fn a_report_blocks_and_quotes_only_the_reported(db: PgPool) {
     }
 }
 
+// The same report again and again, as if every phone request reached a different server.
+#[sqlx::test]
+async fn a_thousand_reports_of_one_person_make_one(db: PgPool) {
+    let mut app = App::test(db.clone()).await;
+    app.db = pool(&db);
+    let known = handles(&crate::router(app.clone(), true)).await;
+    let path = format!("/api/people/{}/report", known[&(0, 1)].as_str().unwrap());
+    let tasks: Vec<_> = (0..10)
+        .map(|_| {
+            let (server, path) = (crate::router(app.twin(), true), path.clone());
+            tokio::spawn(async move {
+                for _ in 0..100 {
+                    let answer = call(&server, "a", "POST", &path, json!({"reason":"spam"})).await;
+                    assert_eq!(answer, (204, Value::Null));
+                }
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    assert_eq!(count(&db, "blocks").await, 1);
+    assert_eq!(count(&db, "reports").await, 1);
+}
+
+async fn quoted(app: &App) -> Vec<String> {
+    let mut db = app.db.acquire().await.unwrap();
+    let open = ok(reports::list(&mut db, &app.keys, None).await);
+    let last = |r: &reports::Report| r.detail().rsplit(": ").next().unwrap().to_string();
+    open.iter().map(last).collect()
+}
+
+#[sqlx::test]
+async fn only_a_new_message_makes_another_report(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
+    let b = who(&app, A, B).await;
+    let report = async |reason| ok(app.report(&A, &b, reason, now).await);
+    assert_eq!(report(Reason::Spam).await, (Some(1), Ok(())));
+    assert_eq!(report(Reason::Minor).await, (None, Ok(())));
+    assert_eq!(quoted(&app).await, ["nessuno"]);
+    // The same words twice are still two messages.
+    for (number, text) in [(2, "Offesa"), (3, "Offesa"), (4, "Altra")] {
+        ok(app.unblock(&A, &b, now).await);
+        assert_eq!(write(&app, B, A, text, now).await, 204);
+        assert_eq!(report(Reason::Spam).await, (Some(number), Ok(())));
+        assert_eq!(report(Reason::Spam).await, (None, Ok(())));
+    }
+    let all = ["nessuno", "\"Offesa\"", "\"Offesa\"", "\"Altra\""];
+    assert_eq!(quoted(&app).await, all);
+    // Unblocked and silent since: nothing to add, but blocked again.
+    ok(app.unblock(&A, &b, now).await);
+    assert_eq!(report(Reason::Spam).await, (None, Ok(())));
+    assert_eq!(look(&app, A, None, now).await.blocked.len(), 1);
+    assert_eq!(quoted(&app).await, all);
+    // Somebody else's report of the same person, and one of somebody else, are others.
+    let other = who(&app, C, B).await;
+    assert_eq!(
+        ok(app.report(&C, &other, Reason::Spam, now).await).0,
+        Some(5)
+    );
+    let other = who(&app, A, C).await;
+    assert_eq!(
+        ok(app.report(&A, &other, Reason::Spam, now).await).0,
+        Some(6)
+    );
+    // Closing all but one changes nothing, closing the last one allows another.
+    let mut one = db.acquire().await.unwrap();
+    for (number, next) in [(1, None), (2, None), (3, None), (4, Some(7))] {
+        assert!(ok(reports::close_report(&mut one, number, now).await));
+        assert_eq!(report(Reason::Spam).await, (next, Ok(())));
+    }
+}
+
+// Without room for the block the conversation stays, and its last message with it.
+#[sqlx::test]
+async fn a_message_already_reported_is_not_new_even_if_it_is_still_there(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    fill_blocks(&db, id(&app, A).await).await;
+    let b = who(&app, A, B).await;
+    for (text, number) in [("Offesa", 1), ("Altra", 2)] {
+        assert_eq!(write(&app, B, A, text, now).await, 204);
+        for expected in [Some(number), None, None] {
+            let (made, done) = ok(app.report(&A, &b, Reason::Spam, now).await);
+            assert_eq!(made, expected);
+            assert!(done.is_err());
+        }
+        assert_eq!(write(&app, A, B, "Basta", now).await, 204);
+        assert_eq!(ok(app.report(&A, &b, Reason::Spam, now).await).0, None);
+    }
+    assert_eq!(quoted(&app).await, ["\"Offesa\"", "\"Altra\""]);
+}
+
+// Many people reported at the same time, each request on a different server.
+#[sqlx::test]
+async fn beyond_twenty_a_day_reports_only_block(db: PgPool) {
+    let now = Now::new();
+    let songs = [("One", "A"); 31];
+    let mut app = crowd(&db, &songs, now).await;
+    look(&app, A, None, now).await;
+    app.db = pool(&db);
+    let report = async |people: std::ops::RangeInclusive<u8>, now: Now| {
+        let mut tasks = Vec::new();
+        for n in people {
+            let (app, handle) = (app.twin(), who(&app, A, [n; 32]).await);
+            tasks.push(tokio::spawn(async move {
+                ok(app.report(&A, &handle, Reason::Spam, now).await)
+            }));
+        }
+        let mut made = 0;
+        for task in tasks {
+            let (number, done) = task.await.unwrap();
+            assert_eq!(done, Ok(()));
+            made += i64::from(number.is_some());
+        }
+        made
+    };
+    assert_eq!(report(2..=26, now).await, reports::PER_DAY);
+    assert_eq!(count(&db, "reports").await, reports::PER_DAY);
+    assert_eq!(count(&db, "blocks").await, 25);
+    // Closing them does not make room, only time does.
+    let mut one = db.acquire().await.unwrap();
+    for report in 1..=reports::PER_DAY {
+        ok(reports::close_report(&mut one, report, now).await);
+    }
+    assert_eq!(report(27..=27, now + minutes(24 * 60 - 1)).await, 0);
+    assert_eq!(count(&db, "blocks").await, 26);
+    // Somebody else has their own limit.
+    let other = who(&app, B, C).await;
+    assert!(
+        ok(app.report(&B, &other, Reason::Spam, now).await)
+            .0
+            .is_some()
+    );
+    assert_eq!(report(28..=31, now + days(1)).await, 4);
+}
+
 // Whoever was blocked could wait a year and come back with the same credential.
 #[sqlx::test]
 async fn a_block_outlives_the_profiles(db: PgPool) {
@@ -365,20 +504,23 @@ async fn a_block_outlives_the_profiles(db: PgPool) {
     }
 }
 
+async fn fill_blocks(db: &PgPool, owner: i64) {
+    sqlx::query(
+        "INSERT INTO blocks (owner, handle, person, avatar, key)
+         SELECT $1, int8send(n), $1, 0, 1 FROM generate_series(1, 200) n",
+    )
+    .bind(owner)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
 #[sqlx::test]
 async fn at_the_limit_new_blocks_are_refused_and_reports_still_count(db: PgPool) {
     let now = Now::new();
     let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
-    let (me, b) = (id(&app, A).await, who(&app, A, B).await);
-    sqlx::query(
-        "INSERT INTO blocks (owner, handle, person, avatar, key)
-         SELECT $1, int8send(n), $2, 0, 1 FROM generate_series(1, 200) n",
-    )
-    .bind(me)
-    .bind(me)
-    .execute(&db)
-    .await
-    .unwrap();
+    let b = who(&app, A, B).await;
+    fill_blocks(&db, id(&app, A).await).await;
     assert_eq!(code(app.block(&A, &b, now).await), 507);
     let (_, done) = ok(app.report(&A, &b, Reason::Spam, now).await);
     assert!(done.is_err());
