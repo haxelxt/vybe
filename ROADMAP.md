@@ -7,6 +7,7 @@
 - [x] Rilevamento del brano da sei app musicali, con pausa e ripresa.
 - [x] Credenziale per installazione nell'Android Keystore. Il server ne conserva solo l'hash.
 - [x] Elenco anonimo degli ascolti attivi, in italiano e inglese.
+- [x] Titoli e artisti oltre 128 caratteri tagliati senza lasciare uno spazio finale, che il server rifiutava.
 - [x] Modifica di pseudonimo e avatar dall'app.
 - [x] Scadenza dei brani, limite ai profili e pulizia di quelli inattivi.
 - [x] Prova nell'emulatore con un lettore finto.

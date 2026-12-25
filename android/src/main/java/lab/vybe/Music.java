@@ -31,8 +31,9 @@ final class Music {
     static String field(String raw) {
         if (raw == null) return "";
         String value = raw.replaceAll("[\\p{Cc}\\p{Z}]+", " ").trim();
+        // The cut may fall right after a space, and the server refuses one at the end.
         return value.substring(0, value.offsetByCodePoints(0,
-                Math.min(128, value.codePointCount(0, value.length()))));
+                Math.min(128, value.codePointCount(0, value.length())))).trim();
     }
 
     record Song(String title, String artist) {}

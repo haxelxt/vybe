@@ -44,4 +44,12 @@ public class MusicTest {
         String value = "x".repeat(127) + "\ud83c\udfb5";
         assertEquals(value, Music.field(value + "y"));
     }
+
+    // The server refuses a title that ends with a space, however many times it is sent.
+    @Test public void noSpaceLeftWhereALongTitleIsCut() {
+        String value = "x".repeat(127);
+        assertEquals(value, Music.field(value + " (Remastered)"));
+        assertEquals(new Music.Song(value, value),
+                Music.song(value + " (Remastered)", value + " & Friends", null, null, null));
+    }
 }
