@@ -26,6 +26,15 @@
 - [x] Prova tra un tablet vero e l'emulatore: nota, risposta, chat, notifiche a schermo spento, blocco, segnalazione, esclusione e cancellazione del profilo.
 - [ ] Prova tra due telefoni veri: precisione della posizione al chiuso e consumo.
 
+## Difetti noti
+
+Emersi nella prova sul tablet e ancora presenti.
+
+- [ ] Chi ascolta con VYBE chiusa sparisce dagli elenchi dopo 10 minuti: decidere tra una scadenza più lunga e la posizione in background.
+- [ ] Il messaggio non inviato si perde uscendo dalla chat.
+- [ ] Con la condivisione in pausa o il profilo escluso, in basso resta "Fai partire un brano per farti vedere".
+- [ ] Senza server e senza un brano in ascolto, il profilo dice "In attesa del prossimo brano" e non segnala il problema.
+
 ## Prima di uscire da localhost
 
 - [x] Posizione ridotta a una cella e limite agli spostamenti impossibili.
