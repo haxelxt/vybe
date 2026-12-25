@@ -44,7 +44,7 @@
 - [x] Limite di profili configurabile, 10000 al posto di 256, con avviso all'80%.
 - [x] Archivio delle segnalazioni, con comandi per leggerle e chiuderle. Ognuna mostra anche le altre sulla stessa persona.
 - [x] Segnalazioni senza doppioni, salvo un motivo o un messaggio nuovo, e al massimo 20 al giorno per persona. Nell'elenco prima quelle su possibili minorenni. Provato con 1000 richieste, 10 alla volta.
-- [x] Segnalazioni con gli ultimi 20 messaggi di entrambi. Se la chat si chiude per un blocco o una cancellazione, una copia cifrata resta 7 giorni e l'altra persona può ancora segnalare, da **Conversazioni chiuse**. Provato sul server e con la simulazione.
+- [x] Segnalazioni con gli ultimi 20 messaggi di entrambi. Se la chat si chiude per un blocco o una cancellazione, una copia cifrata resta 7 giorni e l'altra persona può ancora segnalare, da **Conversazioni chiuse**. Provato sul server, con la simulazione e nell'emulatore, in italiano e inglese.
 - [x] Una segnalazione contiene al massimo 100 messaggi, con almeno uno della persona segnalata per conversazione: blocchi e sblocchi ripetuti non nascondono la minaccia iniziale. Provato sul server.
 - [ ] Prova della schermata **Conversazioni chiuse** nell'emulatore e su un telefono.
 - [x] Esclusione e riammissione di un profilo con il server acceso. Resta anche dopo la cancellazione del profilo.

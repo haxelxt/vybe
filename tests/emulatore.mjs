@@ -1,7 +1,7 @@
 // Prova l'app Android vera in un emulatore, con un lettore musicale finto e il server locale.
 //   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
 //   node tests/emulatore.mjs --altro   apre un secondo telefono sullo stesso server, per provare note e chat
-//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 18 minuti
+//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 20 minuti
 // Android 16 (API 36). VYBE_API=35 usa una versione precedente, se la sua immagine è installata.
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
@@ -157,6 +157,9 @@ async function tap(label){
  assert.fail('Non trovo sullo schermo: '+label);
 }
 
+// Solo per VYBE. Vuoto: la lingua dell'emulatore, inglese.
+const language=(code='')=>shell('cmd','locale','set-app-locales',APP,'--user','current','--locales',code);
+
 const prefs=()=>shell('run-as',APP,'sh','-c','cat shared_prefs/vybe.xml 2>/dev/null || true');
 
 const notices=()=>shell('cmd','notification','list').split('\n').filter(line=>line.includes('|'+APP+'|'));
@@ -164,8 +167,8 @@ const notices=()=>shell('cmd','notification','list').split('\n').filter(line=>li
 const screenshot=name=>fs.writeFileSync(`target/emulatore/${name}.png`,
  execFileSync(adbPath,['-s',serial,'exec-out','screencap','-p'],{env,maxBuffer:1<<26}));
 
-function strings(){
- const xml=fs.readFileSync('android/src/main/res/values/strings.xml','utf8');
+function strings(language=''){
+ const xml=fs.readFileSync(`android/src/main/res/values${language}/strings.xml`,'utf8');
  return Object.fromEntries(Array.from(xml.matchAll(/<string name="([^"]+)">([^<]*)</g),m=>[m[1],m[2]]));
 }
 
@@ -428,6 +431,72 @@ async function check(server,bridge){
    await shows(one);
    openApp();
   });
+  await step('conversazioni chiuse: un blocco e un profilo cancellato si segnalano, in due lingue',async()=>{
+   const [blocker,leaver]=[2,5].map(n=>phone(server.url,n)),it=strings('-it');
+   const meet=async(p,song,place,text)=>{
+    assert.equal(await p.send(song),204);
+    let mine;
+    await until('incontro',async()=>mine=(await p.nearby(place)).data.people.find(o=>o.title===one.title));
+    assert.equal((await p.write(mine.person,text)).status,204);
+    return mine.person;
+   };
+   const mine=await meet(blocker,{title:'Intro',artist:'The xx'},north(20),'Ti trovo');
+   await meet(leaver,{title:'Teardrop',artist:'Massive Attack'},north(40),'So dove abiti');
+   // Con chi blocca la chat è aperta e il nome resta, con l'altro c'è solo la sua nota.
+   await until('nota ricevuta',()=>!!find('Ti trovo'),40);
+   await tap('Ti trovo');
+   await tap(t.reply);
+   shell('input','text','Smettila');
+   await tap(t.send);
+   await until('chat aperta',()=>!!find(blocker.name)&&!!find(t.message));
+   await tap(t.back);
+   assert.equal((await blocker.act(mine,'block')).status,204);
+   assert.equal((await leaver.leave()).status,204);
+   await until('conversazioni sparite',()=>!!find(t.nearby)&&!find(blocker.name)&&!find('Ti trovo')&&!find('So dove abiti'));
+   await tap(t.profile);
+   await tap(t.closed);
+   // Di chi non aveva una chat aperta si vede solo l'avatar, e di nessuno il motivo.
+   const both=async(words,suffix)=>{
+    await until('due conversazioni',()=>!!find(blocker.name)&&!!find(words.avatar_1)&&!!find(words.closed_info));
+    screenshot('chiuse-'+suffix);
+    await tap(words.report);
+    await tap(words.report_harassment);
+    await until('conferma',()=>!!find(words.report_confirm));
+    screenshot('chiuse-conferma-'+suffix);
+   };
+   const sent=async(words,suffix,left)=>{
+    await tap('button1');
+    await until('voce tolta',()=>nodes().filter(n=>n.text.toLowerCase()===words.report.toLowerCase()).length===left);
+    screenshot('chiuse-inviata-'+suffix);
+   };
+   try{
+    language('it');
+    await both(it,'it');
+    await tap('button2');
+    language('en');
+    await both(t,'en');
+    await sent(t,'en',1);
+    language('it');
+    await until('una conversazione',()=>!!find(it.closed_info));
+    await tap(it.report);
+    await tap(it.report_harassment);
+    await until('conferma',()=>!!find(it.report_confirm));
+    await sent(it,'it',0);
+    await until('nessuna conversazione',()=>!!find(it.closed_none));
+   }finally{language()}
+   await until('di nuovo in inglese',()=>!!find(t.closed_none));
+   // Chi gestisce il server legge entrambe le minacce. La prima segnalazione è quella di prima.
+   const [two,three]=[2,3].map(n=>moderate('segnalazioni','mostra',n)),all=two+three;
+   for(const text of ['Ti trovo','Smettila','So dove abiti'])assert.ok(all.includes(text),all);
+   // Bloccato solo chi ha ancora un profilo.
+   await tap(t.back);
+   await tap(t.blocked);
+   await until('un solo blocco',()=>nodes().filter(n=>n.text.toLowerCase()===t.unblock.toLowerCase()).length===1&&!!find(blocker.name));
+   await tap(t.back);
+   shell('input','keyevent','BACK');
+   await until('ritorno a Intorno a te',()=>!!find(t.nearby));
+   await blocker.send(null);
+  });
   await step('cancellazione del profilo: solo dopo la conferma del server',async()=>{
    const erase=async()=>{
     await tap(t.delete);
@@ -470,7 +539,7 @@ async function check(server,bridge){
    assert.ok(!find(friend.name));
   });
   await step('un profilo escluso si può cancellare, ma l’esclusione resta',async()=>{
-   const id=5; // Dopo i tre telefoni finti e la prima registrazione.
+   const id=7; // Dopo i cinque telefoni finti e la prima registrazione.
    assert.match(moderate('escludi',id),/esclusa/);
    await until('spiegazione',()=>!!find(t.excluded),20);
    await tap(t.profile);
@@ -478,7 +547,7 @@ async function check(server,bridge){
    await until('conferma della cancellazione',()=>!!find(t.delete_title));
    await tap('button1');
    await until('ritorno alla registrazione',()=>!!find(t.intro));
-   assert.match(moderate('esclusi'),/persona 5 .*senza profilo/);
+   assert.match(moderate('esclusi'),/persona 7 .*senza profilo/);
    await tap(t.adult);
    await tap(t.name);
    shell('input','text','Terzo');
