@@ -32,7 +32,7 @@
     <string name="account">Il profilo è legato a questa installazione. Se disinstalli VYBE o cancelli i dati dell’app perdi l’accesso, ma il profilo resta sul server per 12 mesi. Per eliminarlo, cancellalo prima da qui.</string>
     <string name="delete">Cancella profilo</string>
     <string name="delete_title">Cancellare il profilo?</string>
-    <string name="delete_info">Profilo, note, chat e persone che hai bloccato vengono eliminati subito dal server, e tutto viene rimosso da questo telefono. Non si può annullare. Restano i blocchi messi da altri, finché non li tolgono, e le segnalazioni, fino a 90 giorni dopo la chiusura. Per 7 giorni resta anche una copia cifrata di pseudonimo, avatar e ultimi 20 messaggi di ogni conversazione: l’altra persona non la vede, ma può allegarla a una segnalazione.</string>
+    <string name="delete_info">Profilo, note, chat e persone che hai bloccato vengono eliminati subito dal server, e tutto viene rimosso da questo telefono. Non si può annullare. Restano i blocchi messi da altri, finché non li tolgono, e le segnalazioni, fino a 90 giorni dopo la chiusura. Per 7 giorni resta anche una copia cifrata di pseudonimo, avatar e ultimi 50 messaggi di ogni conversazione: l’altra persona non la vede, ma può allegarla a una segnalazione.</string>
     <string name="delete_failed">Profilo non cancellato: il server non ha confermato. Controlla il collegamento e riprova.</string>
     <string name="edit">Modifica profilo</string>
     <string name="invalid_name">Inserisci uno pseudonimo.</string>
@@ -83,7 +83,7 @@
     <string name="ignore">Ignora la nota</string>
     <string name="block">Blocca</string>
     <string name="block_title">Bloccare questa persona?</string>
-    <string name="block_info">Non vi vedrete più e la conversazione sparirà per entrambi. Per 7 giorni una copia cifrata degli ultimi 20 messaggi resta sul server, solo per allegarla a una segnalazione di uno dei due. Puoi sbloccare la persona dal tuo profilo.</string>
+    <string name="block_info">Non vi vedrete più e la conversazione sparirà per entrambi. Per 7 giorni una copia cifrata degli ultimi 50 messaggi resta sul server, solo per allegarla a una segnalazione di uno dei due. Puoi sbloccare la persona dal tuo profilo.</string>
     <string name="block_full">Blocco non riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo e riprova.</string>
     <string name="more">Altre opzioni</string>
     <string name="report">Segnala</string>
@@ -93,7 +93,7 @@
     <string name="report_minor">Sembra minorenne</string>
     <string name="report_other">Altro</string>
     <string name="report_confirm">Segnalare e bloccare?</string>
-    <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e gli ultimi 20 messaggi tra voi, compresi i tuoi, con almeno uno dei suoi. Si aggiungono le conversazioni tra voi chiuse negli ultimi 7 giorni, fino a 100 messaggi. Li conserva finché la segnalazione è aperta, poi per 90 giorni. La persona non viene avvisata. Se ha ancora un profilo, non vi vedrete più. Se la conversazione c’è ancora sparisce per entrambi, e una copia cifrata degli ultimi 20 messaggi resta sul server per 7 giorni, solo per una segnalazione di uno dei due.</string>
+    <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e gli ultimi 50 messaggi tra voi, compresi i tuoi. Si aggiungono le conversazioni tra voi chiuse negli ultimi 7 giorni, fino a 100 messaggi in tutto. Li conserva finché la segnalazione è aperta, poi per 90 giorni. La persona non viene avvisata. Se ha ancora un profilo, non vi vedrete più. Se la conversazione c’è ancora sparisce per entrambi, e una copia cifrata degli ultimi 50 messaggi resta sul server per 7 giorni, solo per una segnalazione di uno dei due.</string>
     <string name="report_sent">Segnalazione inviata.</string>
     <string name="report_full">Segnalazione inviata, ma il blocco non è riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo.</string>
     <string name="blocked">Persone bloccate</string>

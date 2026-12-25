@@ -3,7 +3,7 @@
 use crate::{
     app::App,
     chats::{Chat, MESSAGES},
-    closed::{LINES, MOST},
+    closed::MOST,
     contacts::{self, Appearance, random},
     database::{self, Result, sweep},
     grid::Cell,
@@ -585,42 +585,6 @@ async fn starting_over_does_not_hide_what_came_before(db: PgPool) {
     assert_eq!(quoted(&app).await, ["\"buona giornata\""]);
 }
 
-#[sqlx::test]
-async fn a_report_keeps_the_last_twenty_messages_of_both(db: PgPool) {
-    let now = Now::new();
-    for end in ["report", "block", "delete"] {
-        wipe(&db).await;
-        let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
-        assert_eq!(write(&app, A, B, "Offesa", now).await, 204);
-        for n in 0..30 {
-            let (from, to) = if n % 2 == 0 { (B, A) } else { (A, B) };
-            assert_eq!(write(&app, from, to, &format!("n{n}."), now).await, 204);
-        }
-        let a = who(&app, B, A).await;
-        match end {
-            "block" => ok(app.block(&A, &who(&app, A, B).await, now).await),
-            "delete" => ok(app.delete(&A).await),
-            _ => {}
-        }
-        accuse(&app, B, &a, now).await;
-        let text = details_text(&app).await;
-        assert_eq!(text.matches("(segnala): ").count(), 10, "{text}");
-        assert_eq!(text.matches("(segnalata): ").count(), 10, "{text}");
-        assert!(text.contains("n10.") && !text.contains("n9."), "{text}");
-        assert!(text.find("n10.") < text.find("n29."), "{text}");
-    }
-    // Twenty answers do not push the offence out of a chat that is still there.
-    wipe(&db).await;
-    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
-    assert_eq!(write(&app, A, B, "Offesa", now).await, 204);
-    for _ in 0..25 {
-        assert_eq!(write(&app, B, A, "Basta", now).await, 204);
-    }
-    let a = who(&app, B, A).await;
-    accuse(&app, B, &a, now).await;
-    assert_eq!(quoted(&app).await, ["\"Offesa\""]);
-}
-
 // What each wrote in a report, without the last message quoted on its own.
 async fn said(app: &App) -> Vec<String> {
     let text = details_text(app).await;
@@ -628,22 +592,58 @@ async fn said(app: &App) -> Vec<String> {
     lines.map(String::from).collect()
 }
 
+// As long as the server keeps it, a threat is in the report, whoever wrote after it and
+// however the conversation ended.
+#[sqlx::test]
+async fn a_threat_followed_by_forty_nine_messages_is_in_the_report(db: PgPool) {
+    let now = Now::new();
+    for end in ["report", "block", "delete"] {
+        for kind in [A, B] {
+            wipe(&db).await;
+            let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+            let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
+            assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+            assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+            assert_eq!(write(&app, A, B, "MINACCIA", now).await, 204);
+            for n in 1..MESSAGES {
+                let to = if kind == A { B } else { A };
+                assert_eq!(write(&app, kind, to, &format!("n{n}."), now).await, 204);
+            }
+            match end {
+                "block" => ok(app.block(&A, &b, now).await),
+                "delete" => ok(app.delete(&A).await),
+                _ => {}
+            }
+            accuse(&app, B, &a, now).await;
+            let said = said(&app).await;
+            assert_eq!(said.len(), 50, "{end}: {said:?}");
+            assert!(said[0].ends_with("(segnalata): \"MINACCIA\""), "{said:?}");
+            assert!(said[49].ends_with("\"n49.\""), "{said:?}");
+        }
+    }
+}
+
 // However many times the reported person blocks, unblocks and starts again, and however
 // much the other one answers.
 #[sqlx::test]
 async fn repeated_blocks_never_hide_the_first_threat(db: PgPool) {
     let now = Now::new();
-    for (rounds, answers) in [(3, 24), (8, 24), (80, 1), (130, 1)] {
+    // More of the first conversation, times they start over, answers each time.
+    for (more, rounds, answers) in [
+        (1, 3, 24),
+        (1, 8, 24),
+        (1, 130, 1),
+        (47, 8, 24),
+        (47, 60, 1),
+    ] {
         wipe(&db).await;
         let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
         let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
-        for (from, to, text) in [
-            (A, B, "Ciao"),
-            (B, A, "Eccomi"),
-            (A, B, "MINACCIA"),
-            (A, B, "buona giornata"),
-        ] {
+        for (from, to, text) in [(A, B, "Ciao"), (B, A, "Eccomi"), (A, B, "MINACCIA")] {
             assert_eq!(write(&app, from, to, text, now).await, 204);
+        }
+        for _ in 0..more {
+            assert_eq!(write(&app, A, B, "buona giornata", now).await, 204);
         }
         for n in 0..rounds {
             ok(app.block(&A, &b, now).await);
@@ -663,9 +663,11 @@ async fn repeated_blocks_never_hide_the_first_threat(db: PgPool) {
         {
             assert!(line.contains(text), "{rounds}: {said:?}");
         }
-        assert_eq!(said.len(), (4 + rounds * LINES.min(1 + answers)).min(MOST));
+        let whole = 3 + more;
+        assert_eq!(said.iter().filter(|l| l.contains("buona")).count(), more);
+        assert_eq!(said.len(), (whole + rounds * (1 + answers)).min(MOST));
         // The others have at least a message by the reported person, as far as there is room.
-        let first = rounds.saturating_sub(MOST - 4);
+        let first = rounds.saturating_sub(MOST - whole);
         for n in first..rounds {
             let line = format!("(segnalata): \"giro {n}.\"");
             assert!(said.iter().any(|l| l.ends_with(&line)), "{line}: {said:?}");

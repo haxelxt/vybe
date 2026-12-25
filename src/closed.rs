@@ -1,7 +1,7 @@
 //! What is left for a week of a conversation that was closed. It only serves to be attached
 //! to a report: the messages never go to a phone, not even to those who wrote them.
 use crate::{
-    chats::between,
+    chats::{between, texts},
     database::{Error, Result},
     now::Now,
     seal::{Broken, Keys, Place, hex},
@@ -10,9 +10,8 @@ use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
 use std::{cmp::Reverse, collections::HashMap};
 
-/// Messages of one conversation that end up in a report.
-pub const LINES: usize = 20;
-/// And of all of them together.
+/// Messages in a report, from all the conversations between the two. Of a single one, there
+/// are never more than the server keeps.
 pub const MOST: usize = 100;
 
 /// Past this the cleanup deletes it, and nothing finds it meanwhile.
@@ -46,38 +45,6 @@ fn readable(text: std::result::Result<String, Broken>) -> Option<String> {
     text.map_err(Error::from)
         .inspect_err(|e| eprintln!("ERRORE  {e}"))
         .ok()
-}
-
-type Sealed = (i64, i64, i64, Vec<u8>, i32);
-
-// The last messages of these chats and the last of each author, the oldest first.
-async fn latest(db: &mut PgConnection, chats: &[i64]) -> Result<Vec<Sealed>> {
-    Ok(sqlx::query_as(
-        "SELECT m.chat, m.number, m.author, m.text, m.key
-         FROM unnest($1::bigint[]) t (id) CROSS JOIN LATERAL (
-             SELECT *, row_number() OVER (ORDER BY number DESC) AS back,
-                 row_number() OVER (PARTITION BY author ORDER BY number DESC) AS own
-             FROM messages WHERE chat = t.id) m
-         WHERE m.back <= $2 OR m.own = 1
-         ORDER BY m.chat, m.number",
-    )
-    .bind(chats)
-    .bind(LINES as i64)
-    .fetch_all(db)
-    .await?)
-}
-
-// The last messages of a conversation. If none is by this person, their last one takes the
-// place of the oldest: twenty answers must not hide what they answer to.
-fn end(lines: &[Line], person: i64) -> Vec<Line> {
-    let (before, last) = lines.split_at(lines.len().saturating_sub(LINES));
-    let mut last = last.to_vec();
-    if last.iter().all(|line| line.author != person)
-        && let Some(said) = before.iter().rfind(|line| line.author == person)
-    {
-        last[0] = said.clone();
-    }
-    last
 }
 
 // The columns of the rows to write, as the database wants them.
@@ -118,7 +85,7 @@ pub async fn keep(
         return Ok(());
     }
     let mut lines: HashMap<i64, Vec<Line>> = HashMap::new();
-    for (chat, number, author, text, key) in latest(db, chats).await? {
+    for (chat, number, author, text, key) in texts(db, chats).await? {
         if let Some(text) = readable(keys.open(key, Place::Message(chat, number), &text)) {
             lines.entry(chat).or_default().push(Line {
                 chat,
@@ -133,8 +100,7 @@ pub async fn keep(
         let name = readable(keys.open(key, Place::Name(person), &name)).unwrap_or_default();
         let lines = lines.get(&chat).map_or(&[][..], Vec::as_slice);
         let place = Place::ClosedMessages(viewer, chat);
-        rows.messages
-            .push(seal_lines(keys, place, &end(lines, person)));
+        rows.messages.push(seal_lines(keys, place, lines));
         rows.names
             .push(keys.seal(Place::ClosedName(viewer, chat), &name));
         rows.viewers.push(viewer);
@@ -249,7 +215,7 @@ pub async fn find(
 // What to keep when there is too much. First all of the oldest conversation, then a message
 // by the reported person for each of the others, then the last ones of each in equal parts.
 // Whoever starts over many times cannot push out how it began, nor any conversation in
-// between until there are more than eighty.
+// between while there is room.
 fn choose(conversations: Vec<Vec<Line>>, person: i64) -> Vec<Line> {
     let mut ranked = Vec::new();
     for (place, lines) in conversations.into_iter().enumerate() {
@@ -299,7 +265,7 @@ pub async fn evidence(
     // A chat that is still there is newer than any that was closed.
     if let Some(bond) = between(db, viewer, person).await? {
         let mut lines = Vec::new();
-        for (chat, number, author, text, key) in latest(db, &[bond.id]).await? {
+        for (chat, number, author, text, key) in texts(db, &[bond.id]).await? {
             lines.push(Line {
                 chat,
                 number,
@@ -307,7 +273,7 @@ pub async fn evidence(
                 text: keys.open(key, Place::Message(chat, number), &text)?,
             });
         }
-        conversations.push(end(&lines, person));
+        conversations.push(lines);
     }
     Ok(choose(conversations, person))
 }

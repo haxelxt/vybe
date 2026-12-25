@@ -130,6 +130,20 @@ pub async fn heads(db: &mut PgConnection, keys: &Keys, me: i64) -> Result<Vec<He
         .collect()
 }
 
+/// Chat, number, author, sealed text and key of every message in these chats, in order.
+pub async fn texts(
+    db: &mut PgConnection,
+    chats: &[i64],
+) -> Result<Vec<(i64, i64, i64, Vec<u8>, i32)>> {
+    Ok(sqlx::query_as(
+        "SELECT chat, number, author, text, key FROM messages
+         WHERE chat = ANY($1) ORDER BY chat, number",
+    )
+    .bind(chats)
+    .fetch_all(db)
+    .await?)
+}
+
 /// These chats, with their messages.
 pub async fn read(
     db: &mut PgConnection,
@@ -141,15 +155,8 @@ pub async fn read(
         return Ok(Vec::new());
     }
     let ids: Vec<_> = heads.iter().map(|head| head.id).collect();
-    let texts: Vec<(i64, i64, i64, Vec<u8>, i32)> = sqlx::query_as(
-        "SELECT chat, number, author, text, key FROM messages
-         WHERE chat = ANY($1) ORDER BY chat, number",
-    )
-    .bind(ids)
-    .fetch_all(db)
-    .await?;
     let mut messages: HashMap<i64, Vec<Message>> = HashMap::new();
-    for (chat, number, author, text, key) in texts {
+    for (chat, number, author, text, key) in texts(db, &ids).await? {
         messages.entry(chat).or_default().push(Message {
             mine: author == me,
             text: keys.open(key, Place::Message(chat, number), &text)?,
