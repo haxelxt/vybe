@@ -3,7 +3,7 @@ use crate::{
     app::App,
     database::Result,
     grid::{Budget, Cell, Trail},
-    nearby::artists,
+    nearby::Taste,
     now::Now,
     profile::{Hash, Session, hash},
     updates::Updates,
@@ -60,13 +60,15 @@ impl Table {
         let fresh = listener.listen == 0 || listener.current(now) != update.song.as_ref();
         if fresh {
             listener.listen = next;
+            listener.taste = update.song.as_ref().map(Taste::of).unwrap_or_default();
+            listener.song = update.song.clone();
         }
-        for artist in update.song.iter().flat_map(|s| artists(&s.artist)) {
-            listener.recent.retain(|known| *known != artist);
-            listener.recent.push_front(artist);
+        let playing = listener.song.is_some();
+        for artist in listener.taste.artists.iter().filter(|_| playing) {
+            listener.recent.retain(|known| known != artist);
+            listener.recent.push_front(artist.clone());
         }
         listener.recent.truncate(RECENT);
-        listener.song = update.song.clone();
         listener.received = now;
         if fresh {
             self.listens = next;
@@ -161,6 +163,8 @@ pub struct Listener {
     pub avatar: u8,
     pub sharing: bool,
     song: Option<Song>,
+    /// Of the last song. Means nothing without one.
+    pub taste: Taste,
     // Last song update: expires the song.
     received: Instant,
     // Last valid request about position or song: expires all the rest.
@@ -178,6 +182,7 @@ impl Listener {
             avatar: 0,
             sharing: false,
             song: None,
+            taste: Taste::default(),
             received: now,
             seen: now,
             listen: 0,
@@ -189,10 +194,16 @@ impl Listener {
     }
 
     pub fn current(&mut self, now: Instant) -> Option<&Song> {
-        if now.duration_since(self.received) >= TTL {
+        if self.playing(now).is_none() {
             self.song = None;
         }
         self.song.as_ref()
+    }
+
+    /// The same, without forgetting a song that is over.
+    pub fn playing(&self, now: Instant) -> Option<&Song> {
+        let song = self.song.as_ref();
+        song.filter(|_| now.duration_since(self.received) < TTL)
     }
 }
 

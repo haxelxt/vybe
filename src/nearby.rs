@@ -40,7 +40,7 @@ enum Match {
 }
 
 /// Single credited artists, so that a featuring still matches.
-pub fn artists(credit: &str) -> Vec<String> {
+fn artists(credit: &str) -> Vec<String> {
     let mut text = credit.to_lowercase();
     for separator in [" feat. ", " feat ", " ft. ", " ft ", " & ", ", "] {
         text = text.replace(separator, ";");
@@ -63,13 +63,29 @@ fn title(raw: &str) -> String {
     text[..end].trim().into()
 }
 
+/// What of a song is compared, worked out once when it arrives.
+#[derive(Default)]
+pub struct Taste {
+    pub artists: Vec<String>,
+    title: String,
+}
+
+impl Taste {
+    pub fn of(song: &Song) -> Self {
+        Self {
+            artists: artists(&song.artist),
+            title: title(&song.title),
+        }
+    }
+}
+
 // Uses only the viewer's own history, so nobody else's past listens leak.
-fn compare(mine: Option<&Song>, recent: &VecDeque<String>, theirs: &Song) -> Match {
-    let credits = artists(&theirs.artist);
-    if let Some(song) = mine
-        && artists(&song.artist).iter().any(|a| credits.contains(a))
+fn compare(mine: Option<&Taste>, recent: &VecDeque<String>, theirs: &Taste) -> Match {
+    let credits = &theirs.artists;
+    if let Some(mine) = mine
+        && mine.artists.iter().any(|a| credits.contains(a))
     {
-        return if title(&song.title) == title(&theirs.title) {
+        return if mine.title == theirs.title {
             Match::Song
         } else {
             Match::Artist
@@ -166,41 +182,56 @@ impl Table {
         }
     }
 
-    // Everybody in range and not hidden, closest taste first. None if not visible.
-    fn people(&mut self, me: i64, hidden: &HashSet<i64>, now: Instant) -> Option<Vec<Near>> {
-        let viewer = self.listeners.get_mut(&me)?;
-        let here = viewer.trail.as_ref()?.seen_in(now)?;
-        let mine = viewer.current(now).cloned();
-        let recent = viewer.recent.clone();
+    // Where somebody counts as being.
+    fn cell(&self, id: i64, now: Instant) -> Option<Cell> {
+        self.listeners.get(&id)?.trail.as_ref()?.seen_in(now)
+    }
+
+    // The first in range and not hidden, closest taste first. None if not visible. The
+    // table is locked meanwhile: with thousands around, only those shown are copied.
+    fn people(&self, me: i64, hidden: &HashSet<i64>, now: Instant) -> Option<Vec<Near>> {
+        let here = self.cell(me, now)?;
+        let viewer = self.listeners.get(&me)?;
+        let mine = viewer.playing(now).map(|_| &viewer.taste);
         let mut found: Vec<_> = here
             .around()
             .filter_map(|cell| Some((cell, self.cells.get(&cell)?)))
             .flat_map(|(cell, people)| people.iter().map(move |id| (cell, *id)))
             .filter_map(|(cell, id)| {
-                let p = self.listeners.get_mut(&id)?;
-                let (listen, avatar) = (p.listen, p.avatar);
+                let p = self.listeners.get(&id)?;
+                let song = p.playing(now)?;
                 let here = p.trail.as_ref().and_then(|t| t.seen_in(now)) == Some(cell);
                 if id == me || !here || hidden.contains(&id) {
                     return None;
                 }
-                let song = p.current(now)?;
-                let near = Near {
-                    id,
-                    avatar,
-                    affinity: compare(mine.as_ref(), &recent, song),
-                    song: song.clone(),
-                };
-                Some((listen, near))
+                let affinity = compare(mine, &viewer.recent, &p.taste);
+                Some((Reverse((affinity, p.listen)), id, p.avatar, song))
             })
             .collect();
-        found.sort_by_key(|(listen, p)| Reverse((p.affinity, *listen)));
-        Some(found.into_iter().map(|(_, p)| p).collect())
+        // Nobody shares a listen: the order is always the same.
+        if found.len() > SHOWN {
+            found.select_nth_unstable_by_key(SHOWN, |p| p.0);
+            found.truncate(SHOWN);
+        }
+        found.sort_unstable_by_key(|p| p.0);
+        let near = found
+            .into_iter()
+            .map(|(Reverse((affinity, _)), id, avatar, song)| Near {
+                id,
+                avatar,
+                song: song.clone(),
+                affinity,
+            });
+        Some(near.collect())
     }
 
     /// Whether the other is in range and listening.
-    pub fn sees(&mut self, me: i64, other: i64, now: Instant) -> bool {
-        let people = self.people(me, &HashSet::new(), now);
-        people.is_some_and(|people| people.iter().any(|p| p.id == other))
+    pub fn sees(&self, me: i64, other: i64, now: Instant) -> bool {
+        let (Some(here), Some(there)) = (self.cell(me, now), self.cell(other, now)) else {
+            return false;
+        };
+        let other = self.listeners.get(&other).filter(|_| me != other);
+        other.is_some_and(|p| p.playing(now).is_some()) && here.around().any(|c| c == there)
     }
 
     // The place of the phone, if it says so and is sharing, then what it can see.
@@ -218,9 +249,7 @@ impl Table {
         }
         let trail = self.listeners.get(&id).and_then(|p| p.trail.as_ref());
         let limited = trail.is_some_and(|t| t.limited(now));
-        let mut people = self.people(id, hidden, now);
-        people.iter_mut().for_each(|people| people.truncate(SHOWN));
-        (limited, people)
+        (limited, self.people(id, hidden, now))
     }
 }
 
@@ -414,7 +443,7 @@ pub mod tests {
     use super::*;
     use crate::{grid::PLACE_TTL, playback::Update};
     use serde_json::json;
-    use std::time::Duration;
+    use std::{collections::HashMap, time::Duration};
 
     pub const LAT: f64 = 45.4642;
     pub const LON: f64 = 9.19;
@@ -580,6 +609,177 @@ pub mod tests {
             around(&mut table, 2, None, later);
             assert_eq!(seen(&mut table, 1, later).len(), count, "{seconds} s");
         }
+    }
+
+    // How it used to be: every song read again for every request, everybody copied.
+    fn compare_before(mine: Option<&Song>, recent: &VecDeque<String>, theirs: &Song) -> Match {
+        let credits = artists(&theirs.artist);
+        if let Some(song) = mine
+            && artists(&song.artist).iter().any(|a| credits.contains(a))
+        {
+            return if title(&song.title) == title(&theirs.title) {
+                Match::Song
+            } else {
+                Match::Artist
+            };
+        }
+        if credits.iter().any(|a| recent.contains(a)) {
+            Match::Recent
+        } else {
+            Match::None
+        }
+    }
+
+    fn people_before(
+        table: &mut Table,
+        me: i64,
+        hidden: &HashSet<i64>,
+        now: Instant,
+    ) -> Option<Vec<Near>> {
+        let viewer = table.listeners.get_mut(&me)?;
+        let here = viewer.trail.as_ref()?.seen_in(now)?;
+        let mine = viewer.current(now).cloned();
+        let recent = viewer.recent.clone();
+        let mut found: Vec<_> = here
+            .around()
+            .filter_map(|cell| Some((cell, table.cells.get(&cell)?)))
+            .flat_map(|(cell, people)| people.iter().map(move |id| (cell, *id)))
+            .filter_map(|(cell, id)| {
+                let p = table.listeners.get_mut(&id)?;
+                let (listen, avatar) = (p.listen, p.avatar);
+                let here = p.trail.as_ref().and_then(|t| t.seen_in(now)) == Some(cell);
+                if id == me || !here || hidden.contains(&id) {
+                    return None;
+                }
+                let song = p.current(now)?;
+                let near = Near {
+                    id,
+                    avatar,
+                    affinity: compare_before(mine.as_ref(), &recent, song),
+                    song: song.clone(),
+                };
+                Some((listen, near))
+            })
+            .collect();
+        found.sort_by_key(|(listen, p)| Reverse((p.affinity, *listen)));
+        Some(found.into_iter().map(|(_, p)| p).collect())
+    }
+
+    // Hundreds of phones that walk, pause, change song and fall silent at random.
+    #[test]
+    fn the_list_is_the_same_as_with_the_old_algorithm() {
+        const PHONES: u32 = 400;
+        const TITLES: [&str; 6] = [
+            "Intro",
+            "intro (Live)",
+            "Intro - Remastered 2011",
+            "Outro [Demo]",
+            "Outro",
+            "ÉTOILE",
+        ];
+        const ARTISTS: [&str; 7] = [
+            "M83",
+            "The xx feat. M83",
+            "the XX",
+            "Björk, Arca",
+            "ARCA & Rosalía",
+            "Franco Battiato",
+            "Ólafur",
+        ];
+        type Seen = Vec<(i64, u8, String, String, Match)>;
+        let flat = |people: Option<Vec<Near>>| -> Option<Seen> {
+            let one = |p: Near| (p.id, p.avatar, p.song.title, p.song.artist, p.affinity);
+            Some(people?.into_iter().map(one).collect())
+        };
+        let mut random = 5_u32;
+        let mut next = |limit: u32| {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (random >> 16) % limit
+        };
+        let start = Instant::now();
+        let mut table = Table::default();
+        // The recent artists, as they used to be worked out at every update.
+        let mut recent: HashMap<i64, VecDeque<String>> = HashMap::new();
+        let (mut full, mut empty, mut invisible) = (0, 0, 0);
+        let (mut near, mut far) = (0, 0);
+        let mut kinds = [0; 4];
+        let mut spent = [Duration::ZERO; 2];
+        for round in 0..60 {
+            let now = start + Duration::from_secs(round * 7);
+            for _ in 0..if round == 0 { 2000 } else { 150 } {
+                let id = i64::from(next(PHONES));
+                // Most of them together, some alone.
+                let spread = if id % 5 == 0 { 3000 } else { 260 };
+                let place = at(f64::from(next(spread)), f64::from(next(spread)));
+                match next(12) {
+                    0 => table.store(id, &paused(), now),
+                    1 => {
+                        table.remove(id);
+                        recent.remove(&id);
+                    }
+                    2..=6 => drop(around(&mut table, id, place, now)),
+                    _ => {
+                        let mut update = update(
+                            TITLES[next(6) as usize],
+                            &format!(
+                                "{}{}",
+                                ARTISTS[next(7) as usize],
+                                ["", "!"][next(2) as usize]
+                            ),
+                        );
+                        update.avatar = next(4) as u8;
+                        table.store(id, &update, now);
+                        let recent = recent.entry(id).or_default();
+                        for artist in artists(&update.song.unwrap().artist) {
+                            recent.retain(|known| *known != artist);
+                            recent.push_front(artist);
+                        }
+                    }
+                }
+            }
+            for (id, phone) in &table.listeners {
+                let before = recent.get(id).cloned().unwrap_or_default();
+                assert_eq!(phone.recent, before, "round {round}, phone {id}");
+            }
+            for _ in 0..25 {
+                let me = i64::from(next(PHONES));
+                let hidden: HashSet<_> = (0..next(40)).map(|_| i64::from(next(PHONES))).collect();
+                let clock = Instant::now();
+                let new = flat(table.people(me, &hidden, now));
+                let middle = Instant::now();
+                let old = flat(people_before(&mut table, me, &hidden, now));
+                spent[0] += middle - clock;
+                spent[1] += middle.elapsed();
+                full += i32::from(old.as_ref().is_some_and(|p| p.len() > SHOWN));
+                empty += i32::from(old.as_ref().is_some_and(Vec::is_empty));
+                invisible += i32::from(old.is_none());
+                for person in old.iter().flatten() {
+                    kinds[person.4 as usize] += 1;
+                }
+                let first = old.map(|people| people.into_iter().take(SHOWN).collect::<Vec<_>>());
+                assert_eq!(new, first, "round {round}, phone {me}");
+                // Somebody hidden is still seen: blocks are checked elsewhere.
+                let all = people_before(&mut table, me, &HashSet::new(), now).unwrap_or_default();
+                let all: HashSet<_> = all.iter().map(|p| p.id).collect();
+                for other in 0..i64::from(PHONES) {
+                    let sees = table.sees(me, other, now);
+                    assert_eq!(
+                        sees,
+                        all.contains(&other),
+                        "round {round}, {me} and {other}"
+                    );
+                    if sees { near += 1 } else { far += 1 }
+                }
+            }
+        }
+        println!("elenco: {:?} ora, {:?} prima", spent[0], spent[1]);
+        // Every case was there.
+        assert!(
+            full > 100 && empty > 10 && invisible > 10,
+            "{full} {empty} {invisible}"
+        );
+        assert!(kinds.iter().all(|k| *k > 100), "{kinds:?}");
+        assert!(near > 1000 && far > 1000, "{near} {far}");
     }
 
     // A hostile client moves a false position metre by metre past somebody, on

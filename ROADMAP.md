@@ -52,6 +52,8 @@
 - [x] Indirizzo del server scelto quando si compila l'app.
 - [x] Pagina web ed elenco degli ascolti spenti, salvo `VYBE_DEMO=1`.
 - [x] Prova di carico locale con 1000 telefoni: 388 richieste al secondo, 99% entro 5 ms, nessun errore.
+- [x] Elenco dei vicini più leggero quando molti sono nello stesso posto: artisti e titolo calcolati una volta per brano, copiati solo i primi 60. Stesso ordine e stessa visibilità, confrontati con il vecchio algoritmo su dati casuali.
+- [ ] Prova di carico con 1000 e 3000 telefoni nello stesso posto. Con 3000 restavano errori: la causa è da misurare.
 - [x] Strumenti di build aggiornati: Gradle 9.9.4 e plugin Android 9.5.3, con JDK 17.
 - [ ] Prova di `compose.yaml` con Docker.
 - [ ] Backup del database e prova di ripristino, con la chiave conservata a parte.
