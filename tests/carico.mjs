@@ -1,6 +1,8 @@
 // Prova di carico: 1000 telefoni sul server locale, con lo stesso ritmo dell'app.
 //   node tests/carico.mjs               1000 telefoni per 60 secondi
 //   node tests/carico.mjs 200 30        200 telefoni per 30 secondi
+//   node tests/carico.mjs 200 30 50     in gruppi da 50 che si vedono tra loro, invece che da 20
+//   node tests/carico.mjs 200 30 tutti  tutti nello stesso posto
 // Compila il server ottimizzato e usa un database proprio, eliminato alla fine.
 // Telefoni, server e database stanno sullo stesso computer: i tempi non comprendono la rete.
 import {createHash} from 'node:crypto';
@@ -11,13 +13,15 @@ import {build,isolated,start} from './server.mjs';
 import {code} from './simula.mjs';
 
 const count=Number(process.argv[2]||1000),seconds=Number(process.argv[3]||60);
-if(!(count>0&&seconds>0)){
- console.error('Uso: node tests/carico.mjs [telefoni] [secondi]');
+// Quanti telefoni si vedono tra loro.
+const group=process.argv[4]==='tutti'?count:Number(process.argv[4]||20);
+if(!(count>0&&seconds>0&&group>0)){
+ console.error('Uso: node tests/carico.mjs [telefoni] [secondi] [gruppo | tutti]');
  process.exit(1);
 }
 const NEARBY=3000,HEARTBEAT=45000,SONG=180000,WRITE=30000; // Un messaggio ogni 30 secondi a telefono.
 const TIMEOUT=2500; // Come in Net.java.
-const GROUP=20; // Quanti telefoni si vedono tra loro.
+const SHOWN=60; // Il server non mostra più persone di così.
 const dir='target/browser';
 build(dir);
 build(dir,'--release');
@@ -59,7 +63,7 @@ class Phone{
   this.n=n;
   this.key=createHash('sha256').update('vybe-carico-'+n).digest('hex');
   // Un gruppo ogni 1000 metri: chi sta in gruppi diversi non si vede.
-  this.place={lat:45+Math.floor(n/GROUP)*1000/111195,lon:9.19};
+  this.place={lat:45+Math.floor(n/group)*1000/111195,lon:9.19};
   this.profile={name:'Telefono '+n,avatar:n%4,adult:true};
   this.chats=new Map();
   this.version=null;
@@ -101,11 +105,13 @@ function report(title,elapsed){
  console.log(`\n${title}`);
  console.log('richiesta        numero  mediana    95%    99%   massimo  errori');
  let total=0,failed=0;
- for(const [label,{times,errors}] of samples){
+ const all={times:[...samples.values()].flatMap(own=>own.times),errors:{}};
+ for(const {errors} of samples.values())for(const [kind,n] of Object.entries(errors))all.errors[kind]=(all.errors[kind]||0)+n;
+ for(const [label,{times,errors}] of [...samples,['tutte',all]]){
   times.sort((a,b)=>a-b);
   const at=share=>times[Math.min(times.length-1,Math.floor(times.length*share))].toFixed(0);
   const wrong=Object.values(errors).reduce((a,b)=>a+b,0);
-  total+=times.length;failed+=wrong;
+  if(label==='tutte')[total,failed]=[times.length,wrong];
   console.log(`${label.padEnd(15)}${pad(times.length,8)}${pad(at(.5),6)} ms${pad(at(.95),5)} ms${pad(at(.99),4)} ms${pad(at(1),7)} ms${pad(wrong,8)}  ${wrong?JSON.stringify(errors):''}`);
  }
  console.log(`${total} richieste, ${(total/elapsed).toFixed(0)} al secondo, ${(bytes/elapsed/1024).toFixed(0)} KB/s inviati dal server, ${failed} errori`);
@@ -114,7 +120,7 @@ function report(title,elapsed){
 
 let failed=0;
 try{
- console.log(`${count} telefoni, ${seconds} secondi  |  ${os.cpus()[0].model.trim()}, ${os.cpus().length} thread, ${Math.round(os.totalmem()/2**30)} GB`);
+ console.log(`${count} telefoni in gruppi da ${group}, ${seconds} secondi  |  ${os.cpus()[0].model.trim()}, ${os.cpus().length} thread, ${Math.round(os.totalmem()/2**30)} GB`);
  const phones=Array.from({length:count},(_,n)=>new Phone(n));
  let begin=Date.now();
  for(let n=0;n<count;n+=20)await Promise.all(phones.slice(n,n+20).map(async p=>{await p.join();await p.play();await p.look()}));
@@ -124,8 +130,9 @@ try{
  const end=begin+seconds*1000;
  await Promise.all(phones.flatMap(p=>[every(NEARBY,end,()=>p.look()),every(HEARTBEAT,end,()=>p.play()),every(WRITE,end,()=>p.write())]));
  failed+=report('A regime',(Date.now()-begin)/1000);
- const visible=phones.filter(p=>p.people.length>=Math.min(GROUP,count)-1).length;
- console.log(`${visible} telefoni su ${count} vedono tutto il proprio gruppo, ${phones.filter(p=>p.chats.size).length} hanno almeno una chat`);
+ const others=p=>Math.min(group,count-Math.floor(p.n/group)*group)-1; // L'ultimo gruppo può essere più piccolo.
+ const visible=phones.filter(p=>p.people.length>=Math.min(others(p),SHOWN)).length;
+ console.log(`${visible} telefoni su ${count} vedono il proprio gruppo, ${phones.filter(p=>p.chats.size).length} hanno almeno una chat`);
 }finally{
  agent.destroy();
  await server.stop();

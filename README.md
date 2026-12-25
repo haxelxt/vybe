@@ -342,11 +342,13 @@ I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non
 ## Prova di carico
 
 ```powershell
-node tests/carico.mjs         # 1000 telefoni per 60 secondi
-node tests/carico.mjs 200 30  # 200 telefoni per 30 secondi
+node tests/carico.mjs                # 1000 telefoni per 60 secondi, in gruppi da 20
+node tests/carico.mjs 200 30         # 200 telefoni per 30 secondi
+node tests/carico.mjs 200 30 50      # in gruppi da 50
+node tests/carico.mjs 3000 60 tutti  # tutti nello stesso posto
 ```
 
-Compila il server ottimizzato, usa un database proprio e riporta tempi di risposta ed errori. Ogni telefono chiede un aggiornamento ogni 3 secondi, ripete il brano ogni 45 e scrive un messaggio ogni 30; stanno in gruppi da 20.
+Compila il server ottimizzato, usa un database proprio e riporta tempi di risposta ed errori. Ogni telefono chiede un aggiornamento ogni 3 secondi, ripete il brano ogni 45 e scrive un messaggio ogni 30. Si vedono tra loro solo i telefoni dello stesso gruppo.
 
 Risultato su un Ryzen 7 9800X3D con PostgreSQL 17 sullo stesso computer: 23.307 richieste in 60 secondi, 388 al secondo, nessun errore.
 
@@ -356,6 +358,15 @@ Risultato su un Ryzen 7 9800X3D con PostgreSQL 17 sullo stesso computer: 23.307 
 | Messaggio | 2 ms | 3 ms | 5 ms | 21 ms |
 | Brano | 1 ms | 1 ms | 1 ms | 3 ms |
 
+Con più telefoni e gruppi più grandi, su tutte le richieste e con due giri da 60 secondi per riga:
+
+| Telefoni | Gruppi | Mediana | 99% | Errori |
+|---|---|---|---|---|
+| 1000 | da 20 | 2-3 ms | 6 ms | 0 |
+| 1000 | tutti insieme | 3 ms | 7-8 ms | 0 |
+| 3000 | da 20 | 3-4 ms | 8-13 ms | 0 |
+| 3000 | tutti insieme | 5-7 ms | 20-37 ms | 0 |
+
 I tempi non comprendono rete e HTTPS, e ogni telefono finto riusa la stessa connessione. Su un VPS vanno misurati di nuovo.
 
 ## Emulatore Android
@@ -363,7 +374,7 @@ I tempi non comprendono rete e HTTPS, e ogni telefono finto riusa la stessa conn
 ```powershell
 node tests/emulatore.mjs          # apre l'emulatore, da usare a mano
 node tests/emulatore.mjs --altro  # secondo telefono, con il primo già aperto
-node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 18 minuti
+node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 20 minuti
 ```
 
 Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubblica una sessione multimediale senza audio. Per farsi riconoscere usa l'identificativo di Deezer: in VYBE seleziona Deezer e non installarla su un telefono personale.
