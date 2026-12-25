@@ -60,6 +60,12 @@ final class Notices {
         manager(context).cancelAll();
     }
 
+    /** Nothing left to read, nor to remember. */
+    static void clear(Context context) {
+        manager(context).cancelAll();
+        marks(context).edit().clear().commit();
+    }
+
     /** Drops what belongs to conversations that no longer exist. */
     static void prune(Context context, List<Around.Chat> chats) {
         Set<String> known = new HashSet<>();

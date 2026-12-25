@@ -143,12 +143,28 @@ final class Around {
         if (fix == null || age(fix) > SETTLED || next.getAccuracy() <= fix.getAccuracy()) fix = next;
     }
 
+    static boolean watched() { return observer != null; }
+
+    /** Forgets everybody, and whatever is still on its way. */
+    static void reset() {
+        round++;
+        MAIN.removeCallbacks(poll);
+        state = State.LOADING;
+        visible = limited = false;
+        people = List.of();
+        chats = List.of();
+        blocked = List.of();
+        fix = null;
+    }
+
     static void refresh() {
         if (observer == null && !quiet) return;
         MAIN.removeCallbacks(poll);
         int current = ++round;
         Location here = observer != null && fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
         Device.NETWORK.execute(() -> {
+            // Without a profile there is nobody to ask for, and no key to ask with.
+            if (!Device.enrolled(app)) return;
             Device.Reply reply = null;
             JSONObject body = null;
             try {
@@ -176,7 +192,7 @@ final class Around {
     }
 
     private static void receive(int code, JSONObject data) {
-        // A restarted server does not know this phone yet: introduce it again.
+        // The server no longer knows this phone: introduce it again.
         if (code == 404) {
             state = State.LOADING;
             Bridge.configure(app);
@@ -246,7 +262,7 @@ final class Around {
         Device.NETWORK.execute(() -> {
             int code = 0;
             try {
-                code = Device.call("POST", "/api/people/" + person + "/" + action,
+                code = !Device.enrolled(app) ? 404 : Device.call("POST", "/api/people/" + person + "/" + action,
                         body.isEmpty() ? null : new JSONObject(body)).code();
             } catch (Exception unavailable) {
                 // The caller explains it.

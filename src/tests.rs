@@ -1,0 +1,1603 @@
+//! Everything that needs a database. Each test gets an empty one from #[sqlx::test],
+//! on the server indicated in DATABASE_URL.
+use crate::{
+    app::App,
+    chats::{Chat, MESSAGES},
+    contacts::{self, Appearance},
+    database::{self, Result, sweep},
+    grid::Cell,
+    nearby::{
+        Around,
+        tests::{LAT, LON, SETTLED, at, here, north, paused, spot, update},
+    },
+    now::Now,
+    playback::Update,
+    profile::{Hash, Profile},
+    reports::{self, Reason},
+    rotate::rotate,
+    seal::{Keys, hex},
+};
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    http::Request,
+};
+use serde_json::{Value, json};
+use sqlx::{PgPool, Row, postgres::PgPoolOptions};
+use std::{collections::HashMap, time::Duration};
+use tokio::{net::TcpListener, net::TcpStream, sync::watch, time::Instant};
+use tower::ServiceExt;
+
+const A: Hash = [1; 32];
+const B: Hash = [2; 32];
+const C: Hash = [3; 32];
+
+fn minutes(m: u64) -> Duration {
+    Duration::from_secs(m * 60)
+}
+
+fn days(d: u64) -> Duration {
+    minutes(d * 24 * 60)
+}
+
+// What the phone would be told.
+fn code<T>(result: Result<T>) -> u16 {
+    match result {
+        Ok(_) => 204,
+        Err(e) => {
+            if e.status().is_server_error() {
+                println!("{e}");
+            }
+            e.status().as_u16()
+        }
+    }
+}
+
+fn ok<T>(result: Result<T>) -> T {
+    result.unwrap_or_else(|e| panic!("{e}"))
+}
+
+async fn join(app: &App, key: Hash, update: &Update, now: Now) {
+    let profile = Profile {
+        name: update.name.clone(),
+        avatar: update.avatar,
+        adult: true,
+    };
+    ok(app.register(&key, &profile, now).await);
+    ok(app.store(&key, update, now).await);
+}
+
+// Phones 1, 2, 3… in the same place, each with its own song. All have looked around.
+async fn crowd(db: &PgPool, songs: &[(&str, &str)], now: Now) -> App {
+    let app = App::test(db.clone()).await;
+    for (id, (title, artist)) in (1..).zip(songs) {
+        join(&app, [id; 32], &update(title, artist), now).await;
+        look(&app, [id; 32], here(), now).await;
+    }
+    for id in (1..).take(songs.len()) {
+        look(&app, [id; 32], None, now).await;
+    }
+    app
+}
+
+async fn look(app: &App, key: Hash, place: Option<Cell>, now: Now) -> Around {
+    ok(app.around(&key, place, now).await)
+}
+
+async fn chats(app: &App, key: Hash, now: Now) -> Vec<Chat> {
+    look(app, key, None, now).await.chats
+}
+
+async fn blocked(app: &App, key: Hash, now: Now) -> Value {
+    json!(look(app, key, None, now).await.blocked)
+}
+
+async fn id(app: &App, key: Hash) -> i64 {
+    sqlx::query_scalar("SELECT account FROM credentials WHERE hash = $1")
+        .bind(&key[..])
+        .fetch_optional(&app.db)
+        .await
+        .unwrap()
+        .unwrap_or(-1)
+}
+
+// The handle one phone has for another, or one that means nothing.
+async fn who(app: &App, viewer: Hash, other: Hash) -> String {
+    let handle: Option<Vec<u8>> = sqlx::query_scalar(
+        "SELECT handle FROM contacts WHERE viewer = $1 AND person = $2 ORDER BY met DESC LIMIT 1",
+    )
+    .bind(id(app, viewer).await)
+    .bind(id(app, other).await)
+    .fetch_optional(&app.db)
+    .await
+    .unwrap();
+    hex(&handle.unwrap_or(vec![0; 16]))
+}
+
+async fn write(app: &App, from: Hash, to: Hash, text: &str, now: Now) -> u16 {
+    code(app.write(&from, &who(app, from, to).await, text, now).await)
+}
+
+async fn count(db: &PgPool, table: &'static str) -> i64 {
+    let query = format!("SELECT count(*) FROM {table}");
+    sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+        .fetch_one(db)
+        .await
+        .unwrap()
+}
+
+const TABLES: [&str; 9] = [
+    "keys",
+    "accounts",
+    "credentials",
+    "profiles",
+    "contacts",
+    "chats",
+    "messages",
+    "blocks",
+    "reports",
+];
+
+// Every row of every table, binary values in hexadecimal.
+async fn dump(db: &PgPool) -> String {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT table_name::text FROM information_schema.tables
+         WHERE table_schema = 'public' AND table_name <> '_sqlx_migrations'",
+    )
+    .fetch_all(db)
+    .await
+    .unwrap();
+    assert_eq!(tables.len(), TABLES.len());
+    let mut text = String::new();
+    for table in TABLES {
+        let query = format!("SELECT '{table} ' || t::text FROM {table} t ORDER BY 1");
+        let rows: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+            .fetch_all(db)
+            .await
+            .unwrap();
+        text += &rows.join("\n");
+        text += "\n";
+    }
+    text
+}
+
+async fn wipe(db: &PgPool) {
+    sqlx::query("TRUNCATE keys, accounts, reports CASCADE")
+        .execute(db)
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn note_then_reply_opens_the_chat(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    assert_eq!(write(&app, A, B, "Ehi", now).await, 409);
+    let chat = &chats(&app, B, now).await[0];
+    assert!(chat.name.is_none() && !chat.messages[0].mine);
+    // Ignoring is silent for the sender, and can still turn into a reply.
+    ok(app.ignore(&B, &who(&app, B, A).await, now).await);
+    assert!(chats(&app, B, now).await.is_empty());
+    assert_eq!(chats(&app, A, now).await.len(), 1);
+    let now = now + Duration::from_secs(10);
+    look(&app, B, north(500.0), now).await;
+    let now = now + SETTLED;
+    assert!(look(&app, B, None, now).await.people.is_empty());
+    assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+    assert_eq!(write(&app, A, B, "Bello", now).await, 204);
+    for person in [A, B] {
+        let chat = &chats(&app, person, now).await[0];
+        assert_eq!(chat.name.as_deref(), Some("Echo"));
+        assert_eq!(chat.messages.len(), 3);
+    }
+    assert_eq!(code(app.ignore(&B, &who(&app, B, A).await, now).await), 404);
+    for n in 0..MESSAGES {
+        assert_eq!(write(&app, A, B, &n.to_string(), now).await, 204);
+    }
+    let chat = &chats(&app, A, now).await[0];
+    assert_eq!(chat.total, MESSAGES + 3);
+    let texts: Vec<_> = chat.messages.iter().map(|m| m.text.clone()).collect();
+    assert_eq!(
+        texts,
+        (0..MESSAGES).map(|n| n.to_string()).collect::<Vec<_>>()
+    );
+    assert_eq!(count(&db, "messages").await, MESSAGES);
+}
+
+#[sqlx::test]
+async fn first_note_needs_range_and_block_hides_both(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let now = now + Duration::from_secs(10);
+    look(&app, B, north(500.0), now).await;
+    let now = now + SETTLED;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 404);
+    assert_eq!(write(&app, A, A, "Io", now).await, 404);
+    look(&app, B, here(), now).await;
+    let now = now + SETTLED;
+    for (key, title) in [(A, "One"), (B, "Two")] {
+        ok(app.store(&key, &update(title, "A"), now).await);
+    }
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    ok(app.block(&B, &who(&app, B, A).await, now).await);
+    for person in [A, B] {
+        let around = look(&app, person, None, now).await;
+        assert!(around.people.is_empty() && around.chats.is_empty());
+    }
+    assert_eq!(write(&app, A, B, "Ehi", now).await, 404);
+    for other in [A, [99; 32]] {
+        assert_eq!(
+            code(app.block(&A, &who(&app, A, other).await, now).await),
+            404
+        );
+    }
+}
+
+#[sqlx::test]
+async fn only_the_blocker_unblocks(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
+    ok(app.block(&A, &b, now).await);
+    ok(app.block(&A, &b, now).await);
+    assert_eq!(
+        blocked(&app, A, now).await,
+        json!([{"person":b,"avatar":1,"name":null,"song":{"title":"Two","artist":"B"}}])
+    );
+    // The other side is not told, and cannot lift it.
+    assert_eq!(blocked(&app, B, now).await, json!([]));
+    assert_eq!(code(app.unblock(&B, &a, now).await), 404);
+    // With both blocks in place, one is not enough.
+    ok(app.block(&B, &a, now).await);
+    ok(app.unblock(&A, &b, now).await);
+    assert!(look(&app, A, None, now).await.people.is_empty());
+    ok(app.unblock(&B, &a, now).await);
+    assert_eq!(look(&app, A, None, now).await.people.len(), 1);
+    assert_eq!(count(&db, "chats").await, 0);
+}
+
+#[sqlx::test]
+async fn unblocking_does_not_allow_a_second_note(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    ok(app.ignore(&B, &a, now).await);
+    ok(app.block(&A, &b, now).await);
+    ok(app.unblock(&A, &b, now).await);
+    assert_eq!(write(&app, A, B, "Ehi", now).await, 409);
+    // The other person can still start over, and be answered.
+    assert_eq!(write(&app, B, A, "Ciao", now).await, 204);
+    assert!(chats(&app, A, now).await[0].name.is_none());
+    assert_eq!(write(&app, A, B, "Eccomi", now).await, 204);
+    assert!(chats(&app, A, now).await[0].name.is_some());
+    // Whoever unblocks the author of a note lets them write again.
+    wipe(&db).await;
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    let a = who(&app, B, A).await;
+    ok(app.block(&B, &a, now).await);
+    ok(app.unblock(&B, &a, now).await);
+    assert_eq!(write(&app, A, B, "Ehi", now).await, 204);
+}
+
+#[sqlx::test]
+async fn a_report_blocks_and_quotes_only_the_reported(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    for (from, to, text) in [(A, B, "Ciao"), (B, A, "Offesa"), (A, B, "Privato")] {
+        assert_eq!(write(&app, from, to, text, now).await, 204);
+    }
+    let b = who(&app, A, B).await;
+    let (number, done) = ok(app.report(&A, &b, Reason::Harassment, now).await);
+    assert_eq!(done, Ok(()));
+    let mut one = db.acquire().await.unwrap();
+    let open = ok(reports::list(&mut one, &app.keys).await);
+    let (a_id, b_id) = (id(&app, A).await, id(&app, B).await);
+    for part in [
+        format!("{number}  |"),
+        "molestie".into(),
+        format!("persona {b_id} \"Echo\""),
+        format!("da persona {a_id}"),
+        "\"Offesa\"".into(),
+    ] {
+        assert!(open[0].contains(&part), "{open:?}");
+    }
+    assert!(open.len() == 1 && !open[0].contains("Privato"));
+    let around = look(&app, A, None, now).await;
+    assert!(around.chats.is_empty() && around.people.is_empty());
+    assert_eq!(around.blocked[0].name.as_deref(), Some("Echo"));
+    for other in [A, [99; 32]] {
+        let handle = who(&app, A, other).await;
+        assert_eq!(code(app.report(&A, &handle, Reason::Spam, now).await), 404);
+    }
+    // It stays for as long as it is open, then for 90 days.
+    ok(sweep(&app, now + days(400)).await);
+    assert_eq!(count(&db, "reports").await, 1);
+    assert_eq!(count(&db, "profiles").await, 0);
+    let closed = now + days(400);
+    assert!(ok(reports::close_report(&mut one, number, closed).await));
+    assert!(!ok(reports::close_report(&mut one, number, closed).await));
+    assert!(ok(reports::list(&mut one, &app.keys).await).is_empty());
+    for (after, left) in [(89, 1), (90, 0)] {
+        ok(sweep(&app, closed + days(after)).await);
+        assert_eq!(count(&db, "reports").await, left);
+    }
+}
+
+// Whoever was blocked could wait a year and come back with the same credential.
+#[sqlx::test]
+async fn a_block_outlives_the_profiles(db: PgPool) {
+    let now = Now::new();
+    for silent in [vec![A], vec![B], vec![A, B]] {
+        wipe(&db).await;
+        let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+        assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+        ok(app.block(&A, &who(&app, A, B).await, now).await);
+        let year = now + days(367);
+        for key in [A, B].iter().filter(|key| !silent.contains(key)) {
+            look(&app, *key, None, year).await;
+        }
+        ok(sweep(&app, year).await);
+        assert_eq!(count(&db, "profiles").await, 2 - silent.len() as i64);
+        assert_eq!(count(&db, "credentials").await, 2);
+        for key in [A, B] {
+            join(&app, key, &update("Back", "A"), year).await;
+            look(&app, key, here(), year).await;
+        }
+        for key in [A, B] {
+            assert!(look(&app, key, None, year).await.people.is_empty());
+        }
+        assert_eq!(blocked(&app, B, year).await, json!([]));
+        let mine = look(&app, A, None, year).await.blocked;
+        assert_eq!(mine.len(), 1);
+        assert_eq!(mine[0].song.as_ref().unwrap().title, "Two");
+        ok(app.unblock(&A, &mine[0].person, year).await);
+        for key in [A, B] {
+            assert_eq!(look(&app, key, None, year).await.people.len(), 1);
+        }
+    }
+}
+
+#[sqlx::test]
+async fn at_the_limit_new_blocks_are_refused_and_reports_still_count(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let (me, b) = (id(&app, A).await, who(&app, A, B).await);
+    sqlx::query(
+        "INSERT INTO blocks (owner, handle, person, avatar, key)
+         SELECT $1, int8send(n), $2, 0, 1 FROM generate_series(1, 200) n",
+    )
+    .bind(me)
+    .bind(me)
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(code(app.block(&A, &b, now).await), 507);
+    let (_, done) = ok(app.report(&A, &b, Reason::Spam, now).await);
+    assert!(done.is_err());
+    assert_eq!(count(&db, "reports").await, 1);
+    let around = look(&app, A, None, now).await;
+    assert_eq!((around.blocked.len(), around.people.len()), (200, 1));
+    ok(app.unblock(&A, "0000000000000001", now).await);
+    ok(app.block(&A, &b, now).await);
+}
+
+#[sqlx::test]
+async fn any_request_keeps_the_profile_and_silence_ends_it(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    ok(app.block(&A, &who(&app, A, C).await, now).await);
+    for key in [A, B, C] {
+        ok(app.store(&key, &paused(), now).await);
+    }
+    // Eleven months at a time, each with a different request, even a failing one.
+    let mut later = now;
+    for action in 0..8 {
+        later = later + days(330);
+        let other = who(&app, A, B).await;
+        match action {
+            0 => drop(app.around(&A, None, later).await),
+            1 => drop(app.write(&A, &other, "Ehi", later).await),
+            2 => drop(app.ignore(&A, &other, later).await),
+            3 => drop(app.block(&A, &"0".repeat(32), later).await),
+            4 => drop(app.unblock(&A, &other, later).await),
+            5 => drop(app.report(&A, "x", Reason::Spam, later).await),
+            6 => drop(app.read(&A, later).await),
+            _ => drop(app.store(&A, &paused(), later).await),
+        }
+        ok(app.around(&B, None, later).await);
+        ok(sweep(&app, later).await);
+        assert_eq!(
+            count(&db, "profiles").await,
+            if action == 0 { 3 } else { 2 }
+        );
+        let around = look(&app, A, None, later).await;
+        assert_eq!((around.chats.len(), around.blocked.len()), (1, 1));
+    }
+    // One of the two goes silent, and the conversation goes with them.
+    later = later + days(300);
+    look(&app, A, None, later).await;
+    ok(sweep(&app, later + days(67)).await);
+    assert_eq!(code(app.around(&B, None, later).await), 404);
+    assert!(chats(&app, A, later).await.is_empty());
+    assert_eq!(count(&db, "messages").await, 0);
+}
+
+// Two phones side by side, both playing: what the first one calls the second.
+async fn meeting(app: &App, theirs: &Update, now: Now) -> String {
+    join(app, A, &update("One", "A"), now).await;
+    join(app, B, theirs, now).await;
+    for key in [A, B, A] {
+        look(app, key, here(), now).await;
+    }
+    let around = look(app, A, None, now).await;
+    assert_eq!(around.people.len(), 1);
+    around.people[0].person.clone()
+}
+
+#[sqlx::test]
+async fn meeting_again_after_an_hour_gives_a_new_id(db: PgPool) {
+    let mut now = Now::new();
+    let app = App::test(db).await;
+    let two = update("Two", "B");
+    let first = meeting(&app, &two, now).await;
+    // Hours together, or apart for less than one: the same person.
+    for apart in [1, 30, 59, 59, 59] {
+        now = now + minutes(apart);
+        assert_eq!(meeting(&app, &two, now).await, first);
+    }
+    now = now + minutes(60);
+    let second = meeting(&app, &two, now).await;
+    assert_ne!(second, first);
+    // Looking around alone does not make them the same person again.
+    for _ in 0..4 {
+        now = now + minutes(20);
+        look(&app, A, here(), now).await;
+    }
+    let third = meeting(&app, &two, now).await;
+    assert!(third != second && third != first);
+    // A note is enough to keep it, for both.
+    ok(app.write(&A, &third, "Ciao", now).await);
+    let back = chats(&app, B, now).await[0].person.clone();
+    for _ in 0..9 {
+        now = now + days(31);
+        ok(sweep(&app, now).await);
+        assert_eq!(meeting(&app, &two, now).await, third);
+        assert_eq!(chats(&app, A, now).await[0].person, third);
+        assert_eq!(chats(&app, B, now).await[0].person, back);
+    }
+}
+
+// Everything a hostile client can read after using an ID from an earlier meeting,
+// whatever the person is doing now.
+#[sqlx::test]
+async fn an_old_id_says_nothing_about_the_present(db: PgPool) {
+    let start = Now::new();
+    let now = start + minutes(40 * 60);
+    let mut answers = Vec::new();
+    for present in ["near", "seen", "chat", "far", "paused", "silent"] {
+        for actions in [["note", "block"], ["ignore", "report"]] {
+            wipe(&db).await;
+            let app = App::test(db.clone()).await;
+            let old = meeting(&app, &update("Two", "B"), start).await;
+            app.table.lock().unwrap().sweep(now.tick);
+            ok(app.store(&A, &update("One", "A"), now).await);
+            let mut theirs = update("Now", "N");
+            (theirs.name, theirs.avatar) = ("Nova".into(), 3);
+            match present {
+                // In range, before the viewer could look around.
+                "near" => {
+                    look(&app, A, here(), now).await;
+                    ok(app.store(&B, &theirs, now).await);
+                    look(&app, B, here(), now).await;
+                }
+                "seen" => assert_ne!(meeting(&app, &theirs, now).await, old),
+                "chat" => {
+                    let new = meeting(&app, &theirs, now).await;
+                    ok(app.write(&A, &new, "Ciao", now).await);
+                    assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+                }
+                "far" => {
+                    ok(app.store(&B, &theirs, now).await);
+                    look(&app, B, north(3000.0), now).await;
+                }
+                "paused" => ok(app.store(&B, &paused(), now).await),
+                _ => {}
+            }
+            let mut answer = Vec::new();
+            for action in actions.iter().chain(&["note", "ignore", "block"]) {
+                let status = match *action {
+                    "note" => code(app.write(&A, &old, "Ciao", now).await),
+                    "ignore" => code(app.ignore(&A, &old, now).await),
+                    "block" => code(app.block(&A, &old, now).await),
+                    _ => code(app.report(&A, &old, Reason::Spam, now).await),
+                };
+                let mut blocked = blocked(&app, A, now).await;
+                for entry in blocked.as_array_mut().unwrap() {
+                    assert_eq!(entry["person"], json!(old), "{present}");
+                    entry["person"] = Value::Null;
+                }
+                answer.push((status, blocked));
+            }
+            assert!(look(&app, A, None, now).await.people.is_empty());
+            answers.push((present, actions, answer));
+        }
+    }
+    let expected: Vec<_> = answers[..2].iter().map(|(_, _, a)| a.clone()).collect();
+    assert_eq!((expected[0][0].0, expected[0][1].0), (404, 204));
+    // The song and the avatar of that meeting, not those of today.
+    assert_eq!(
+        expected[1][1].1,
+        json!([{"person":null,"avatar":1,"name":null,"song":{"title":"Two","artist":"B"}}])
+    );
+    for (i, (present, actions, answer)) in answers.iter().enumerate() {
+        assert_eq!(*answer, expected[i % 2], "{present} {actions:?}");
+    }
+}
+
+#[sqlx::test]
+async fn two_ids_of_one_person_stay_two_people(db: PgPool) {
+    let now = Now::new();
+    let later = now + minutes(60);
+    let two = update("Two", "B");
+    for reversed in [false, true] {
+        wipe(&db).await;
+        let app = App::test(db.clone()).await;
+        let mut ids = [
+            meeting(&app, &two, now).await,
+            meeting(&app, &two, later).await,
+        ];
+        if reversed {
+            ids.reverse();
+        }
+        for (i, id) in ids.iter().enumerate() {
+            ok(app.block(&A, id, later).await);
+            let mine = look(&app, A, None, later).await.blocked;
+            let mine: Vec<_> = mine.into_iter().map(|b| b.person).collect();
+            assert_eq!(mine, ids[..=i]);
+        }
+        ok(app.unblock(&A, &ids[0], later).await);
+        assert!(look(&app, A, None, later).await.people.is_empty());
+        ok(app.unblock(&A, &ids[1], later).await);
+        assert!(!ids.contains(&meeting(&app, &two, later).await));
+    }
+    // Lifting the block set with an old ID does not bring today's back either.
+    wipe(&db).await;
+    let app = App::test(db).await;
+    let old = meeting(&app, &two, now).await;
+    let new = meeting(&app, &two, later).await;
+    ok(app.block(&A, &old, later).await);
+    ok(app.unblock(&A, &old, later).await);
+    assert_ne!(meeting(&app, &two, later).await, new);
+}
+
+#[sqlx::test]
+async fn meetings_are_forgotten_after_thirty_days(db: PgPool) {
+    let start = Now::new();
+    for (day, answer) in [(29, 204), (30, 404)] {
+        for swept in [false, true] {
+            wipe(&db).await;
+            let app = App::test(db.clone()).await;
+            let old = meeting(&app, &update("Two", "B"), start).await;
+            let now = start + days(day);
+            if swept {
+                ok(sweep(&app, now).await);
+                assert_eq!(count(&db, "contacts").await, if day < 30 { 2 } else { 0 });
+            }
+            assert_eq!(code(app.block(&A, &old, now).await), answer);
+        }
+    }
+}
+
+#[sqlx::test]
+async fn room_is_made_by_forgetting_the_oldest_meetings(db: PgPool) {
+    let start = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], start).await;
+    assert_eq!(write(&app, A, B, "Ciao", start).await, 204);
+    let friend = who(&app, A, B).await;
+    let me = id(&app, A).await;
+    // Two thousand people who came by later, one every second.
+    for statement in [
+        "INSERT INTO accounts OVERRIDING SYSTEM VALUE SELECT n + 1000 FROM generate_series(1, 2000) n",
+        "INSERT INTO profiles SELECT id, '', 0, false, now(), 1 FROM accounts WHERE id > 1000",
+        "INSERT INTO contacts (viewer, handle, person, seen_at, avatar, key)
+         SELECT c.account, int8send(id), id, now() + (id - 1000) * interval '1 second', 0, 1
+         FROM accounts, credentials c WHERE id > 1000 AND c.hash = decode(repeat('01', 32), 'hex')",
+    ] {
+        sqlx::query(statement).execute(&db).await.unwrap();
+    }
+    let later = start + minutes(40);
+    join(&app, C, &update("Three", "C"), later).await;
+    ok(app.store(&A, &update("One", "A"), later).await);
+    for key in [C, A] {
+        look(&app, key, here(), later).await;
+    }
+    let kept: Vec<Vec<u8>> =
+        sqlx::query_scalar("SELECT handle FROM contacts WHERE viewer = $1 ORDER BY seen_at")
+            .bind(me)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let kept: Vec<_> = kept.iter().map(|handle| hex(handle)).collect();
+    assert!((1900..=2000).contains(&kept.len()), "{}", kept.len());
+    // The very oldest are gone, not the one with a chat nor the recent ones.
+    let passer = |n: i64| hex(&(1000 + n).to_be_bytes());
+    assert!(kept.contains(&friend) && kept.contains(&who(&app, A, C).await));
+    assert!(!kept.contains(&passer(1)) && kept.contains(&passer(100)));
+    assert!(kept.contains(&passer(2000)));
+}
+
+#[sqlx::test]
+async fn only_people_met_can_be_blocked_or_reported(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let (four, five) = ([4; 32], [5; 32]);
+    join(&app, C, &update("Three", "C"), now).await;
+    look(&app, C, spot(41.9, 12.49), now).await;
+    let far = who(&app, A, C).await;
+    assert_eq!(code(app.block(&A, &far, now).await), 404);
+    assert_eq!(code(app.report(&A, &far, Reason::Spam, now).await), 404);
+    // Phone 4 sees phone 1 before being seen back: only one's own list counts.
+    join(&app, four, &update("Four", "D"), now).await;
+    look(&app, four, here(), now).await;
+    assert_eq!(
+        code(app.block(&A, &who(&app, A, four).await, now).await),
+        404
+    );
+    assert_eq!(look(&app, A, None, now).await.people.len(), 2);
+    ok(app.block(&A, &who(&app, A, four).await, now).await);
+    // Seen once, then gone.
+    let later = now + Duration::from_secs(30);
+    look(&app, B, north(2000.0), later).await;
+    let later = later + SETTLED;
+    assert!(look(&app, A, None, later).await.people.is_empty());
+    let b = who(&app, A, B).await;
+    ok(app.block(&A, &b, later).await);
+    ok(app.unblock(&A, &b, later).await);
+    assert_eq!(ok(app.report(&A, &b, Reason::Spam, later).await).1, Ok(()));
+    // A note is enough, even from somebody who never showed up in the list.
+    join(&app, five, &update("Five", "E"), later).await;
+    look(&app, five, here(), later).await;
+    assert_eq!(write(&app, five, A, "Ciao", later).await, 204);
+    let five = who(&app, A, five).await;
+    assert_eq!(
+        ok(app.report(&A, &five, Reason::Spam, later).await).1,
+        Ok(())
+    );
+}
+
+#[sqlx::test]
+async fn beyond_the_limit_only_chats_go_on(db: PgPool) {
+    let mut now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+    // Away as fast as possible, one new window of cells at a time.
+    let mut away = 0.0;
+    while !look(&app, A, at(away, 0.0), now).await.limited {
+        now = now + Duration::from_secs(4);
+        away += 300.0;
+        assert!(away < 9000.0, "no limit");
+        ok(app.store(&A, &update("One", "A"), now).await);
+        ok(app.store(&B, &update("Two", "B"), now).await);
+    }
+    assert!(away > 2000.0);
+    // Somebody already there does not see it arrive, not even after a while.
+    join(&app, C, &update("Three", "C"), now).await;
+    for seconds in [0, 10, 10] {
+        now = now + Duration::from_secs(seconds);
+        let theirs = look(&app, C, at(away, 0.0), now).await;
+        assert!(theirs.people.is_empty());
+        let mine = look(&app, A, at(away, 0.0), now).await;
+        assert!(mine.people.is_empty() && !mine.visible);
+        assert_eq!(mine.chats[0].name.as_deref(), Some("Echo"));
+    }
+    assert_eq!(write(&app, A, B, "Ci sei?", now).await, 204);
+    // Pausing does not fill it up again.
+    ok(app.store(&A, &paused(), now).await);
+    ok(app.store(&A, &update("One", "A"), now).await);
+    now = now + Duration::from_secs(4);
+    assert!(look(&app, A, at(away + 300.0, 0.0), now).await.limited);
+    // Cells seen in the last hour are free: going back works at once.
+    let mut back = now;
+    while away > 0.0 {
+        away -= 300.0;
+        back = back + Duration::from_secs(4);
+        look(&app, A, at(away, 0.0), back).await;
+    }
+    back = back + SETTLED;
+    let mine = look(&app, A, at(0.0, 0.0), back).await;
+    assert!(mine.visible && !mine.limited);
+    // With time it recovers by itself.
+    let later = back + minutes(5);
+    for key in [A, B] {
+        ok(app.store(&key, &update("Two", "B"), later).await);
+    }
+    look(&app, B, at(0.0, 0.0), later).await;
+    assert_eq!(look(&app, A, at(0.0, 0.0), later).await.people.len(), 1);
+    look(&app, A, at(0.0, 3000.0), later).await;
+    let far = look(&app, A, at(0.0, 3000.0), later + SETTLED).await;
+    assert!(far.visible && !far.limited);
+}
+
+#[sqlx::test]
+async fn pausing_and_blocking_are_immediate(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    ok(app.store(&B, &paused(), now).await);
+    assert!(look(&app, A, None, now).await.people.is_empty());
+    ok(app.store(&B, &update("Two", "B"), now).await);
+    look(&app, B, here(), now).await;
+    assert_eq!(look(&app, A, None, now).await.people.len(), 1);
+    // Even while a crossing is still on its way.
+    let later = now + Duration::from_secs(10);
+    look(&app, B, north(500.0), later).await;
+    assert_eq!(look(&app, A, None, later).await.people.len(), 1);
+    let b = who(&app, A, B).await;
+    ok(app.block(&A, &b, later).await);
+    for key in [A, B] {
+        assert!(look(&app, key, None, later).await.people.is_empty());
+    }
+    ok(app.unblock(&A, &b, later).await);
+    ok(app.store(&B, &paused(), later).await);
+    assert!(look(&app, A, None, later).await.people.is_empty());
+}
+
+// A new process on the same database: profiles, chats and blocks are there, what
+// somebody is listening to and where is not.
+#[sqlx::test]
+async fn a_restart_keeps_what_matters_and_forgets_the_present(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+    ok(app.block(&A, &who(&app, A, C).await, now).await);
+    let before = look(&app, A, None, now).await;
+    let app = App::new(db, (*app.keys).clone(), 10_000);
+    let me = ok(app.read(&A, now).await);
+    assert_eq!((&*me.name, me.avatar, me.sharing), ("Echo", 1, true));
+    assert!(me.song.is_none());
+    let after = look(&app, A, None, now).await;
+    assert!(!after.visible && after.people.is_empty());
+    assert_eq!(json!(before.chats), json!(after.chats));
+    assert_eq!(json!(before.blocked), json!(after.blocked));
+    // Back in the list with the next song, under the same ID.
+    ok(app.store(&B, &update("Two", "B"), now).await);
+    look(&app, B, here(), now).await;
+    let people = look(&app, A, here(), now).await.people;
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0].person, before.chats[0].person);
+}
+
+#[sqlx::test]
+async fn deleting_a_profile_leaves_no_trace(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+    let (a, c) = (who(&app, B, A).await, who(&app, A, C).await);
+    ok(app.block(&A, &c, now).await);
+    let gone = id(&app, A).await;
+    ok(app.delete(&A).await);
+    assert!(!app.table.lock().unwrap().listeners.contains_key(&gone));
+    assert!(
+        app.table
+            .lock()
+            .unwrap()
+            .cells
+            .values()
+            .all(|p| !p.contains(&gone))
+    );
+    let text = dump(&db).await;
+    assert!(!text.contains(&hex(&A)), "{text}");
+    for (table, rows) in [
+        ("accounts", 2),
+        ("credentials", 2),
+        ("profiles", 2),
+        // B and C still see each other.
+        ("contacts", 2),
+        ("chats", 0),
+        ("messages", 0),
+        ("blocks", 0),
+    ] {
+        assert_eq!(count(&db, table).await, rows, "{table}");
+    }
+    assert!(chats(&app, B, now).await.is_empty());
+    assert_eq!(code(app.block(&B, &a, now).await), 404);
+    // Nothing the app may still have been sending brings it back.
+    for _ in 0..2 {
+        assert_eq!(code(app.store(&A, &update("One", "A"), now).await), 404);
+        assert_eq!(code(app.around(&A, here(), now).await), 404);
+        assert_eq!(code(app.delete(&A).await), 404);
+    }
+    assert_eq!(count(&db, "profiles").await, 2);
+    assert_eq!(app.table.lock().unwrap().listeners.len(), 2);
+    // Registering again starts from nothing.
+    join(&app, A, &update("One", "A"), now).await;
+    assert_ne!(id(&app, A).await, gone);
+    let around = look(&app, A, here(), now).await;
+    assert!(around.chats.is_empty() && around.blocked.is_empty());
+}
+
+#[sqlx::test]
+async fn a_deleted_profile_stays_blocked_and_reported(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "Offesa", now).await, 204);
+    let a = who(&app, B, A).await;
+    assert_eq!(ok(app.report(&B, &a, Reason::Spam, now).await).1, Ok(()));
+    ok(app.delete(&A).await);
+    for (table, rows) in [
+        ("accounts", 2),
+        ("credentials", 2),
+        ("profiles", 1),
+        ("contacts", 0),
+        ("chats", 0),
+        ("blocks", 1),
+        ("reports", 1),
+    ] {
+        assert_eq!(count(&db, table).await, rows, "{table}");
+    }
+    // The same credential comes back: still blocked.
+    join(&app, A, &update("One", "A"), now).await;
+    look(&app, A, here(), now).await;
+    assert!(look(&app, B, None, now).await.people.is_empty());
+    ok(app.delete(&A).await);
+    // Once the block is lifted, the hash has no reason to stay.
+    ok(app.unblock(&B, &a, now).await);
+    assert_eq!(count(&db, "accounts").await, 1);
+    assert!(!dump(&db).await.contains(&hex(&A)));
+    assert_eq!(count(&db, "reports").await, 1);
+    // The same for somebody whose profile only expired, if the owner deletes theirs.
+    join(&app, A, &update("One", "A"), now).await;
+    look(&app, A, here(), now).await;
+    look(&app, B, here(), now).await;
+    ok(app.block(&B, &who(&app, B, A).await, now).await);
+    let year = now + days(367);
+    look(&app, B, None, year).await;
+    ok(sweep(&app, year).await);
+    assert_eq!(count(&db, "accounts").await, 2);
+    ok(app.delete(&B).await);
+    assert_eq!(count(&db, "accounts").await, 0);
+    // And for an owner whose own profile expired: their blocks can still be deleted.
+    join(&app, A, &update("One", "A"), now).await;
+    join(&app, B, &update("Two", "B"), now).await;
+    look(&app, A, here(), now).await;
+    look(&app, B, here(), now).await;
+    ok(app.block(&B, &who(&app, B, A).await, now).await);
+    ok(sweep(&app, year).await);
+    assert_eq!(count(&db, "profiles").await, 0);
+    assert_eq!(count(&db, "blocks").await, 1);
+    // Whoever is only blocked has nothing left to delete.
+    assert_eq!(code(app.delete(&A).await), 404);
+    ok(app.delete(&B).await);
+    assert_eq!(count(&db, "accounts").await, 0);
+    assert_eq!(code(app.delete(&B).await), 404);
+}
+
+// A song on its way while the profile is being deleted, whichever comes first.
+#[sqlx::test]
+async fn a_song_sent_during_a_deletion_leaves_nothing(db: PgPool) {
+    let now = Now::new();
+    let app = App::test(db.clone()).await;
+    for _ in 0..30 {
+        join(&app, A, &update("One", "A"), now).await;
+        let mut tasks = Vec::new();
+        for n in 0..8 {
+            let app = app.clone();
+            tasks.push(tokio::spawn(async move {
+                match n {
+                    3 => code(app.delete(&A).await),
+                    _ if n % 2 == 0 => code(app.store(&A, &update("Two", "B"), now).await),
+                    _ => code(app.around(&A, here(), now).await),
+                }
+            }));
+        }
+        for task in tasks {
+            assert!([204, 404].contains(&task.await.unwrap()));
+        }
+        let table = app.table.lock().unwrap();
+        assert!(table.listeners.is_empty() && table.cells.is_empty());
+    }
+    assert_eq!(count(&db, "accounts").await, 0);
+}
+
+// As many connections as the server, but patient: here a 503 can only be a deadlock.
+fn pool(db: &PgPool) -> PgPool {
+    PgPoolOptions::new()
+        .max_connections(16)
+        .connect_lazy_with((*db.connect_options()).clone())
+}
+
+#[sqlx::test]
+async fn twenty_notes_at_once_make_one(db: PgPool) {
+    let now = Now::new();
+    let mut app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    app.db = pool(&db);
+    let b = who(&app, A, B).await;
+    let tasks: Vec<_> = (0..20)
+        .map(|n| {
+            // As if every request reached a different server.
+            let (app, b) = (app.twin(), b.clone());
+            tokio::spawn(async move { code(app.write(&A, &b, &format!("Nota {n}"), now).await) })
+        })
+        .collect();
+    let mut answers = Vec::new();
+    for task in tasks {
+        answers.push(task.await.unwrap());
+    }
+    answers.sort();
+    assert_eq!(answers[0], 204);
+    assert!(answers[1..].iter().all(|a| *a == 409), "{answers:?}");
+    assert_eq!(count(&db, "messages").await, 1);
+    let chat = &chats(&app, B, now).await[0];
+    assert_eq!((chat.total, chat.messages.len()), (1, 1));
+}
+
+// Four people doing everything to each other at the same time, on many servers.
+#[sqlx::test]
+async fn concurrent_actions_never_contradict_each_other(db: PgPool) {
+    let now = Now::new();
+    let songs = [("One", "A"), ("Two", "B"), ("Three", "C"), ("Four", "D")];
+    let mut app = crowd(&db, &songs, now).await;
+    app.db = pool(&db);
+    let tasks: Vec<_> = (0..12_u32)
+        .map(|worker| {
+            let app = app.twin();
+            tokio::spawn(async move {
+                let mut random = worker + 1;
+                let mut next = |limit: u32| {
+                    random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (random >> 16) % limit
+                };
+                for _ in 0..60 {
+                    let me = [next(4) as u8 + 1; 32];
+                    let other = [next(4) as u8 + 1; 32];
+                    let handle = who(&app, me, other).await;
+                    let answer = match next(10) {
+                        0..=2 => code(app.around(&me, here(), now).await),
+                        3 | 4 => code(app.write(&me, &handle, "Ciao", now).await),
+                        5 => code(app.ignore(&me, &handle, now).await),
+                        6 => code(app.block(&me, &handle, now).await),
+                        7 => code(app.unblock(&me, &handle, now).await),
+                        8 => code(app.report(&me, &handle, Reason::Other, now).await),
+                        _ => {
+                            let gone = code(app.delete(&me).await);
+                            // Somebody else may be deleting them again already.
+                            let profile = Profile {
+                                name: "Echo".into(),
+                                avatar: 1,
+                                adult: true,
+                            };
+                            ok(app.register(&me, &profile, now).await);
+                            code(app.store(&me, &update("Back", "A"), now).await);
+                            gone
+                        }
+                    };
+                    assert!([204, 404, 409].contains(&answer), "{answer}");
+                }
+            })
+        })
+        .collect();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    // Nobody writes to somebody behind a block, and no message is miscounted.
+    for (what, query) in [
+        (
+            "a chat behind a block",
+            "SELECT count(*) FROM chats t JOIN blocks b
+             ON (b.owner, b.person) IN ((t.low, t.high), (t.high, t.low)) WHERE t.total > 0",
+        ),
+        (
+            "two notes without an answer",
+            "SELECT count(*) FROM chats t WHERE NOT open AND
+             (SELECT count(*) FROM messages m WHERE m.chat = t.id) <> total",
+        ),
+        (
+            "an account nobody needs",
+            "SELECT count(*) FROM accounts a WHERE id NOT IN (SELECT id FROM profiles)
+             AND id NOT IN (SELECT person FROM blocks) AND id NOT IN (SELECT owner FROM blocks)",
+        ),
+    ] {
+        let rows: i64 = sqlx::query_scalar(query).fetch_one(&db).await.unwrap();
+        assert_eq!(rows, 0, "{what}");
+    }
+}
+
+// Registering through the limit from many servers at once.
+#[sqlx::test]
+async fn more_than_256_profiles_work_up_to_the_limit(db: PgPool) {
+    let now = Now::new();
+    let mut app = App::test(db.clone()).await;
+    app.db = pool(&db);
+    app.limit = 300;
+    let key = |n: u16| {
+        let mut key = [0; 32];
+        key[..2].copy_from_slice(&n.to_be_bytes());
+        key
+    };
+    let tasks: Vec<_> = (0..310)
+        .map(|n| {
+            let app = app.twin();
+            tokio::spawn(async move {
+                let profile = Profile {
+                    name: "Echo".into(),
+                    avatar: 1,
+                    adult: true,
+                };
+                (n, code(app.register(&key(n), &profile, now).await))
+            })
+        })
+        .collect();
+    let mut inside = Vec::new();
+    for task in tasks {
+        match task.await.unwrap() {
+            (n, 204) => inside.push(n),
+            (_, answer) => assert_eq!(answer, 503),
+        }
+    }
+    assert_eq!(inside.len(), 300);
+    assert_eq!(count(&db, "accounts").await, 300);
+    // The ones already there go on, and one leaving makes room for another.
+    for n in &inside {
+        ok(app.store(&key(*n), &update("One", "A"), now).await);
+    }
+    let around = look(&app, key(inside[0]), here(), now).await;
+    assert!(around.visible);
+    ok(app.delete(&key(inside[0])).await);
+    join(&app, A, &update("One", "A"), now).await;
+}
+
+#[sqlx::test]
+async fn a_copy_of_the_database_tells_no_names_songs_or_messages(db: PgPool) {
+    let now = Now::new();
+    let app = App::test(db.clone()).await;
+    for (key, name, title) in [
+        (A, "Pseudonimo-Ada", "Titolo-Uno"),
+        (B, "Pseudonimo-Leo", "Titolo-Due"),
+    ] {
+        let mut update = update(title, "Artista-Segreto");
+        update.name = name.into();
+        join(&app, key, &update, now).await;
+        look(&app, key, here(), now).await;
+    }
+    look(&app, A, None, now).await;
+    for (from, to, text) in [(A, B, "Messaggio-Ciao"), (B, A, "Messaggio-Eccomi")] {
+        assert_eq!(write(&app, from, to, text, now).await, 204);
+    }
+    let check = async |app: &App| {
+        let text = dump(&app.db).await.to_lowercase();
+        for secret in ["pseudonimo", "titolo", "artista", "messaggio", "deadbeef"] {
+            let found = text.contains(secret) || text.contains(&hex(secret.as_bytes()));
+            assert!(!found, "{secret} in {text}");
+        }
+    };
+    check(&app).await;
+    assert_eq!(
+        ok(app
+            .report(&A, &who(&app, A, B).await, Reason::Spam, now)
+            .await)
+        .1,
+        Ok(())
+    );
+    let blocked = look(&app, A, None, now).await.blocked;
+    assert_eq!(blocked[0].name.as_deref(), Some("Pseudonimo-Leo"));
+    assert!(blocked[0].song.is_some());
+    check(&app).await;
+}
+
+// At least two rows for every encrypted column.
+async fn full(db: &PgPool, now: Now) -> App {
+    let app = App::test(db.clone()).await;
+    for (n, song) in (1..=6).zip(["One", "Two", "Three", "Four", "Five", "Six"]) {
+        let mut update = update(song, "Artist");
+        update.name = format!("Name {n}");
+        join(&app, [n; 32], &update, now).await;
+        look(&app, [n; 32], here(), now).await;
+    }
+    look(&app, A, None, now).await;
+    for other in [B, C, [4; 32], [5; 32]] {
+        assert_eq!(write(&app, A, other, "Ciao", now).await, 204);
+        assert_eq!(write(&app, other, A, "Eccomi", now).await, 204);
+    }
+    for other in [[4; 32], [5; 32]] {
+        let handle = who(&app, A, other).await;
+        assert_eq!(
+            ok(app.report(&A, &handle, Reason::Spam, now).await).1,
+            Ok(())
+        );
+    }
+    app
+}
+
+async fn everything(app: &App, now: Now) -> String {
+    let mut all = String::new();
+    for n in 1..=6 {
+        let mut around = json!(look(app, [n; 32], None, now).await);
+        // Only in memory: another server starts without.
+        (around["people"], around["visible"]) = (Value::Null, Value::Null);
+        around["me"] = json!(ok(app.read(&[n; 32], now).await).name);
+        all += &around.to_string();
+    }
+    let mut db = app.db.acquire().await.unwrap();
+    all + &ok(reports::list(&mut db, &app.keys).await).join("\n")
+}
+
+#[sqlx::test]
+async fn altered_and_moved_values_are_refused(db: PgPool) {
+    let now = Now::new();
+    let app = full(&db, now).await;
+    let (me, other) = (id(&app, A).await, id(&app, B).await);
+    let b = who(&app, A, B).await;
+    let read = async |table: &str| match table {
+        "reports" => {
+            let mut one = db.acquire().await.unwrap();
+            code(reports::list(&mut one, &app.keys).await)
+        }
+        "contacts" => code(app.report(&A, &b, Reason::Spam, now).await),
+        _ => code(app.around(&A, None, now).await),
+    };
+    let mut checked = 0;
+    // A row that somebody will read, for every encrypted column.
+    for (table, column, row) in [
+        ("profiles", "name", format!("id = {other}")),
+        (
+            "contacts",
+            "song",
+            format!("viewer = {me} AND person = {other}"),
+        ),
+        (
+            "messages",
+            "text",
+            format!(
+                "number = 1 AND chat = (SELECT id FROM chats WHERE low = {me} AND high = {other})"
+            ),
+        ),
+        (
+            "blocks",
+            "name",
+            "made = (SELECT min(made) FROM blocks)".into(),
+        ),
+        (
+            "blocks",
+            "song",
+            "made = (SELECT min(made) FROM blocks)".into(),
+        ),
+        (
+            "reports",
+            "name",
+            "id = (SELECT min(id) FROM reports)".into(),
+        ),
+        (
+            "reports",
+            "text",
+            "id = (SELECT min(id) FROM reports)".into(),
+        ),
+    ] {
+        let run = async |query: String, value: Option<&Vec<u8>>| {
+            let mut run = sqlx::query_scalar::<_, Vec<u8>>(sqlx::AssertSqlSafe(query));
+            if let Some(value) = value {
+                run = run.bind(value);
+            }
+            run.fetch_all(&db).await.unwrap()
+        };
+        let mine = run(format!("SELECT {column} FROM {table} WHERE {row}"), None).await;
+        assert_eq!(mine.len(), 1, "{table}.{column}");
+        let mut altered = mine[0].clone();
+        *altered.last_mut().unwrap() ^= 1;
+        let mut values = vec![altered];
+        // From every other row, and from the other columns of the same one.
+        values.extend(
+            run(
+                format!("SELECT {column} FROM {table} WHERE NOT ({row}) AND {column} IS NOT NULL"),
+                None,
+            )
+            .await,
+        );
+        assert!(values.len() > 1, "{table}.{column}");
+        if let Some(near) = match column {
+            "name" if table == "blocks" => Some("song"),
+            "song" if table == "blocks" => Some("name"),
+            "name" if table == "reports" => Some("text"),
+            "text" if table == "reports" => Some("name"),
+            _ => None,
+        } {
+            values.extend(run(format!("SELECT {near} FROM {table} WHERE {row}"), None).await);
+        }
+        let write = format!("UPDATE {table} SET {column} = $1 WHERE {row} RETURNING {column}");
+        for value in &values {
+            run(write.clone(), Some(value)).await;
+            assert_eq!(read(table).await, 500, "{table}.{column}");
+            checked += 1;
+        }
+        run(write, Some(&mine[0])).await;
+        if table != "contacts" {
+            assert_eq!(read(table).await, 204, "{table}.{column}");
+        }
+    }
+    assert!(checked > 20, "{checked}");
+    let sealed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM information_schema.columns
+         WHERE table_schema = 'public' AND data_type = 'bytea'
+         AND table_name <> '_sqlx_migrations' AND column_name NOT IN ('hash', 'handle', 'proof')",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(
+        sealed, 7,
+        "a new encrypted column is missing above and in rotate.rs"
+    );
+}
+
+#[sqlx::test]
+async fn replacing_the_key_loses_nothing(db: PgPool) {
+    let now = Now::new();
+    let dir = std::env::temp_dir().join(format!("vybe-rotazione-{}", std::process::id()));
+    let path = dir.join("chiave");
+    let app = full(&db, now).await;
+    app.keys.create(&path).unwrap();
+    let before = everything(&app, now).await;
+    let mut one = db.acquire().await.unwrap();
+    for version in 2..4 {
+        // The first time interrupted right after the new key was written.
+        if version == 2 {
+            let mut keys = Keys::read(&path).unwrap();
+            keys.add();
+            keys.replace(&path).unwrap();
+            // A server started now reads both and seals with the new one.
+            database::prepare(&mut one, &keys).await.unwrap();
+            let half = App::new(db.clone(), keys, 10_000);
+            let mut changed = update("One", "Artist");
+            changed.name = "Name 1".into();
+            changed.avatar = 2;
+            ok(half.store(&A, &changed, now).await);
+            changed.avatar = 1;
+            ok(half.store(&A, &changed, now).await);
+        }
+        rotate(&mut one, &path).await.unwrap();
+        let keys = Keys::read(&path).unwrap();
+        assert_eq!(keys.versions().collect::<Vec<_>>(), [version]);
+        for table in ["profiles", "contacts", "messages", "blocks", "reports"] {
+            let query = format!("SELECT count(*) FROM {table} WHERE key <> {version}");
+            let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
+                .fetch_one(&db)
+                .await
+                .unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        assert_eq!(count(&db, "keys").await, 1);
+        let new = App::new(db.clone(), keys, 10_000);
+        assert_eq!(everything(&new, now).await, before);
+        // The old key is good for nothing here, and cannot write either.
+        assert_eq!(code(app.around(&A, None, now).await), 500);
+        assert!(database::prepare(&mut one, &app.keys).await.is_err());
+    }
+    // A server that is running would go on with the old key.
+    let running = database::pool((*db.connect_options()).clone());
+    running.acquire().await.unwrap();
+    assert!(
+        rotate(&mut one, &path)
+            .await
+            .unwrap_err()
+            .contains("acceso")
+    );
+    running.close().await;
+    // A damaged value stops everything before any key is lost.
+    sqlx::query("UPDATE messages SET text = set_byte(text, 30, get_byte(text, 30) # 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(rotate(&mut one, &path).await.is_err());
+    assert_eq!(Keys::read(&path).unwrap().versions().count(), 2);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Line {
+    Open,
+    // Connections are dropped and refused.
+    Down,
+    // Nothing gets through and nobody says so. Connections made before stay dead.
+    Frozen,
+}
+
+async fn proxy(host: String, port: u16, line: watch::Receiver<Line>) -> u16 {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        loop {
+            let (mut near, _) = listener.accept().await.unwrap();
+            let (host, mut line) = (host.clone(), line.clone());
+            tokio::spawn(async move {
+                if *line.borrow_and_update() == Line::Open {
+                    let mut far = TcpStream::connect((host, port)).await.unwrap();
+                    tokio::select! {
+                        _ = tokio::io::copy_bidirectional(&mut near, &mut far) => return,
+                        _ = line.changed() => {}
+                    }
+                }
+                if *line.borrow() == Line::Frozen {
+                    std::future::pending::<()>().await;
+                }
+            });
+        }
+    });
+    address.port()
+}
+
+#[sqlx::test]
+async fn an_outage_answers_503_and_ends_by_itself(db: PgPool) {
+    let options = (*db.connect_options()).clone();
+    let (switch, line) = watch::channel(Line::Open);
+    let port = proxy(options.get_host().into(), options.get_port(), line).await;
+    let mut app = App::test(db.clone()).await;
+    app.db = database::pool(options.host("127.0.0.1").port(port));
+    let router = crate::router(app);
+    for key in ["a", "b"] {
+        register(&router, key).await;
+    }
+    let place = json!({"place":{"lat":LAT,"lon":LON}});
+    let song = json!({"name":"Echo","avatar":1,"adult":true,"sharing":true,
+        "song":{"title":"One","artist":"A"}});
+    for outage in [Line::Down, Line::Frozen, Line::Down, Line::Frozen] {
+        let started = call(&router, "a", "PUT", "/api/me/playback", song.clone()).await;
+        assert_eq!(started.0, 204);
+        switch.send(outage).unwrap();
+        // More requests than connections, all answered in time for the app.
+        let start = Instant::now();
+        let mut tasks = Vec::new();
+        for n in 0..40 {
+            let (router, place) = (router.clone(), place.clone());
+            let key = if n % 2 == 0 { "a" } else { "b" };
+            tasks.push(tokio::spawn(async move {
+                call(&router, key, "POST", "/api/me/nearby", place).await.0
+            }));
+        }
+        // Whatever is only in memory still works meanwhile.
+        let live = call(&router, "", "GET", "/api/live", Value::Null).await;
+        assert_eq!(live.1.as_array().unwrap().len(), 1);
+        assert!(start.elapsed() < Duration::from_millis(500));
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), 503);
+        }
+        assert!(start.elapsed() < Duration::from_millis(2500));
+        assert_eq!(
+            call(&router, "a", "DELETE", "/api/me", Value::Null).await.0,
+            503
+        );
+        switch.send(Line::Open).unwrap();
+        let back = Instant::now();
+        while call(&router, "a", "POST", "/api/me/nearby", place.clone())
+            .await
+            .0
+            != 200
+        {
+            assert!(back.elapsed() < Duration::from_secs(10), "still down");
+        }
+    }
+}
+
+// Every request with ten thousand profiles around: no table may be read from start
+// to end. Only registering counts all the profiles.
+#[sqlx::test]
+async fn searches_use_indexes_with_ten_thousand_profiles(db: PgPool) {
+    let now = Now::new();
+    let mut app = App::test(db.clone()).await;
+    // Connections tell for certain what they did only when they close.
+    let setup = pool(&db);
+    app.db = setup.clone();
+    for statement in [
+        "INSERT INTO accounts OVERRIDING SYSTEM VALUE SELECT n + 1000000 FROM generate_series(0, 9999) n",
+        "INSERT INTO credentials SELECT 'installation', sha256(int8send(id)), id FROM accounts",
+        "INSERT INTO profiles SELECT id, '', 0, true, now() - (id % 300) * interval '1 day', 1 FROM accounts",
+        "INSERT INTO contacts (viewer, handle, person, seen_at, avatar, key)
+         SELECT p.id, int4send(n) || int8send(p.id), 1000000 + (p.id + n) % 10000,
+             now() - n * interval '1 day', 0, 1
+         FROM profiles p, generate_series(1, 20) n",
+        "INSERT INTO chats (low, high, total, open)
+         SELECT id, id + n, 5, true FROM profiles, generate_series(1, 3) n WHERE id + n < 1010000",
+        "INSERT INTO messages SELECT id, n, low, '', 1 FROM chats, generate_series(1, 5) n",
+        "INSERT INTO blocks (owner, handle, person, avatar, key)
+         SELECT id, int8send(n), 1000000 + (id + 100 * n) % 10000, 0, 1
+         FROM accounts, generate_series(1, 3) n",
+        "INSERT INTO reports (reporter, person, reason, created_at, closed_at, name, key)
+         SELECT id, id + 1, 'spam', now(), now() - (id % 80) * interval '1 day', '', 1 FROM accounts",
+    ] {
+        sqlx::query(statement).execute(&setup).await.unwrap();
+    }
+    app.limit = 20_000;
+    for (key, title) in [(A, "One"), (B, "Two"), (C, "Three")] {
+        join(&app, key, &update(title, "A"), now).await;
+    }
+    sqlx::query("VACUUM ANALYZE").execute(&setup).await.unwrap();
+    setup.close().await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    app.db = pool(&db);
+    let mut one = db.acquire().await.unwrap();
+    sqlx::query("SELECT pg_stat_reset()")
+        .execute(&mut *one)
+        .await
+        .unwrap();
+    let start = Instant::now();
+    for round in 0..8 {
+        let now = now + Duration::from_secs(round * 40);
+        for key in [A, B, C, A] {
+            let mut song = update("Song", "A");
+            song.avatar = (round % 4) as u8;
+            ok(app.store(&key, &song, now).await);
+            look(&app, key, here(), now).await;
+            ok(app.read(&key, now).await);
+        }
+        let (b, a, c) = (
+            look(&app, A, None, now).await.people[0].person.clone(),
+            look(&app, B, None, now).await.people[0].person.clone(),
+            look(&app, C, None, now).await.people[0].person.clone(),
+        );
+        for (key, handle) in [(A, &b), (B, &a), (C, &c)] {
+            code(app.write(&key, handle, "Ciao", now).await);
+            code(app.ignore(&key, handle, now).await);
+        }
+        assert_eq!(ok(app.report(&A, &b, Reason::Spam, now).await).1, Ok(()));
+        ok(app.unblock(&A, &b, now).await);
+        ok(app.block(&A, &b, now).await);
+        ok(app.unblock(&A, &b, now).await);
+    }
+    println!("{:?}", start.elapsed());
+    ok(sweep(&app, now).await);
+    ok(app.delete(&A).await);
+    app.db.close().await;
+    let mut scans = HashMap::new();
+    for _ in 0..50 {
+        sqlx::query("SELECT pg_stat_clear_snapshot()")
+            .execute(&mut *one)
+            .await
+            .unwrap();
+        let rows = sqlx::query("SELECT relname::text, seq_scan, idx_scan FROM pg_stat_user_tables")
+            .fetch_all(&mut *one)
+            .await
+            .unwrap();
+        scans = rows
+            .iter()
+            .map(|r| {
+                (
+                    r.get::<String, _>(0),
+                    (r.get::<i64, _>(1), r.get::<Option<i64>, _>(2)),
+                )
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    for table in &TABLES[1..] {
+        let (sequential, indexed) = scans[*table];
+        assert_eq!(sequential, 0, "{table}: {scans:?}");
+        assert!(indexed > Some(0), "{table}: {scans:?}");
+    }
+}
+
+/// A phone with its own credential, over the real API.
+pub async fn call(app: &Router, key: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(path)
+        .header("Host", "localhost")
+        .header("Content-Type", "application/json");
+    if !key.is_empty() {
+        request = request.header("Authorization", format!("Bearer {}", key.repeat(64)));
+    }
+    let request = request.body(Body::from(body.to_string())).unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status().as_u16();
+    if status == 200 {
+        assert_eq!(response.headers()["cache-control"], "no-store");
+    }
+    let bytes = to_bytes(response.into_body(), 1 << 16).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap_or_default())
+}
+
+pub async fn register(app: &Router, key: &str) {
+    let body = json!({"name":"Echo","avatar":1,"adult":true});
+    assert_eq!(call(app, key, "POST", "/api/me", body).await.0, 204);
+}
+
+// Phones a, b and c together: how each one refers to the others, by avatar.
+async fn handles(app: &Router) -> HashMap<(usize, u64), Value> {
+    let place = json!({"place":{"lat":LAT,"lon":LON}});
+    for (avatar, key) in ["a", "b", "c"].iter().enumerate() {
+        register(app, key).await;
+        let body = json!({"name":"Echo","avatar":avatar,"adult":true,"sharing":true,
+            "song":{"title":"One","artist":"A"}});
+        let (status, _) = call(app, key, "PUT", "/api/me/playback", body).await;
+        assert_eq!(status, 204);
+        call(app, key, "POST", "/api/me/nearby", place.clone()).await;
+    }
+    let mut handles = HashMap::new();
+    for (viewer, key) in ["a", "b", "c"].iter().enumerate() {
+        let (status, body) = call(app, key, "POST", "/api/me/nearby", place.clone()).await;
+        assert_eq!(status, 200);
+        for p in body["people"].as_array().unwrap() {
+            handles.insert((viewer, p["avatar"].as_u64().unwrap()), p["person"].clone());
+        }
+    }
+    assert_eq!(handles.len(), 6);
+    handles
+}
+
+#[sqlx::test]
+async fn handles_are_random_and_differ_for_every_pair(db: PgPool) {
+    let app = crate::router(App::test(db.clone()).await);
+    let first = handles(&app).await;
+    assert_eq!(first, handles(&app).await, "stable while they meet");
+    let mut all: Vec<_> = first.values().cloned().collect();
+    // What a calls b means nothing to c, exactly like an invented handle.
+    let b = first[&(0, 1)].as_str().unwrap();
+    for action in ["note", "ignore", "block", "unblock", "report"] {
+        let body = match action {
+            "note" => json!({"text":"Ciao"}),
+            "report" => json!({"reason":"spam"}),
+            _ => json!({}),
+        };
+        for handle in [b, "0123456789abcdef0123456789abcdef", "1", "è"] {
+            let handle = handle.replace('è', "%C3%A8");
+            let path = format!("/api/people/{handle}/{action}");
+            let answer = call(&app, "c", "POST", &path, body.clone()).await;
+            assert_eq!(answer, (404, Value::Null), "{path}");
+        }
+    }
+    let path = format!("/api/people/{b}/block");
+    assert_eq!(call(&app, "a", "POST", &path, json!({})).await.0, 204);
+    // Everybody deletes their profile and starts over: nothing is used again.
+    for key in ["a", "b", "c"] {
+        assert_eq!(
+            call(&app, key, "DELETE", "/api/me", Value::Null).await.0,
+            204
+        );
+    }
+    all.extend(handles(&app).await.into_values());
+    let texts: Vec<_> = all.iter().filter_map(Value::as_str).collect();
+    assert_eq!(texts.len(), 12, "not strings: {all:?}");
+    for (i, text) in texts.iter().enumerate() {
+        assert!(text.len() == 32 && text.bytes().all(|b| b.is_ascii_hexdigit()));
+        assert!(!texts[..i].contains(text), "reused: {text}");
+    }
+}
+
+#[sqlx::test]
+async fn invalid_places_are_rejected(db: PgPool) {
+    let app = crate::router(App::test(db).await);
+    register(&app, "a").await;
+    for place in [
+        json!({"lat":90.1,"lon":0}),
+        json!({"lat":0,"lon":-180.1}),
+        json!({"lat":0}),
+        json!({"lat":0,"lon":0,"cell":1}),
+    ] {
+        let body = json!({"place":place});
+        let answer = call(&app, "a", "POST", "/api/me/nearby", body).await;
+        assert_eq!(answer.0, 400);
+    }
+}
+
+#[sqlx::test]
+async fn an_appearance_without_a_song_keeps_the_last_one(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let (a, b) = (id(&app, A).await, id(&app, B).await);
+    let mut tx = db.begin().await.unwrap();
+    let wrote = Appearance {
+        person: b,
+        avatar: 3,
+        song: None,
+    };
+    let handles = ok(contacts::meet(&mut tx, &app.keys, a, vec![wrote], now).await);
+    tx.commit().await.unwrap();
+    assert_eq!(handles[0], who(&app, A, B).await);
+    ok(app.block(&A, &handles[0], now).await);
+    let blocked = &look(&app, A, None, now).await.blocked[0];
+    assert_eq!(blocked.song.as_ref().unwrap().title, "Two");
+    assert_eq!(blocked.avatar, 3);
+}

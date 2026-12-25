@@ -6,11 +6,11 @@
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-import {createInterface} from 'node:readline';
 import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
+import {build as buildServer,isolated,start} from './server.mjs';
 import {here,north,phone} from './simula.mjs';
 
 const option=process.argv[2];
@@ -47,20 +47,10 @@ async function until(label,test,seconds=20){
 }
 
 function build(){
- execFileSync('cargo',['build','--locked','--target-dir','target/emulatore'],{stdio:'inherit'});
+ buildServer('target/emulatore');
  const args=['assembleDebug','--console=plain','-q'];
  if(windows)execFileSync('cmd.exe',['/c','.\\gradlew.bat',...args],{cwd:'android',env,stdio:'inherit'});
  else execFileSync('./gradlew',args,{cwd:'android',env,stdio:'inherit'});
-}
-
-async function startServer(port){
- const server=spawn('target/emulatore/debug/vybe'+exe,[],
-  {env:{...process.env,VYBE_PORT:port},windowsHide:true,stdio:['ignore','pipe','inherit']});
- const stopped=once(server,'exit');
- const [line]=await Promise.race([once(createInterface({input:server.stdout}),'line'),stopped]);
- const url=String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
- if(!url)throw Error('Il server non si è avviato: la porta è già in uso?');
- return {url,stop:async()=>{server.kill();await stopped}};
 }
 
 function createDevice(){
@@ -115,6 +105,13 @@ function install(url){
  adb('emu','geo','fix',String(here.lon),String(here.lat));
 }
 const connect=url=>adb('reverse','tcp:4317','tcp:'+new URL(url).port);
+// Rimuovere l'inoltro non chiude le connessioni già aperte: serve interrompere adb, come staccando il cavo.
+async function unplug(){
+ adb('reverse','--remove','tcp:4317');
+ adb('reconnect');
+ await until('ritorno di adb',()=>{try{return shell('echo','ok').trim()==='ok'}catch{return false}},60);
+ assert.equal(adb('reverse','--list').trim(),'');
+}
 const openApp=()=>shell('am','start','-W','-n','lab.vybe/.Nearby');
 
 // Comanda il lettore finto, che va in primo piano e lascia VYBE in background.
@@ -158,6 +155,8 @@ async function tap(label){
  }
  assert.fail('Non trovo sullo schermo: '+label);
 }
+
+const prefs=()=>shell('run-as',APP,'sh','-c','cat shared_prefs/vybe.xml 2>/dev/null || true');
 
 const notices=()=>shell('cmd','notification','list').split('\n').filter(line=>line.includes('|'+APP+'|'));
 
@@ -301,11 +300,7 @@ async function check(server){
    await shows(two,60);
   });
   await step('USB scollegato: il brano scade, poi torna da solo',async()=>{
-   // Rimuovere l'inoltro non chiude le connessioni già aperte: serve interrompere adb, come staccando il cavo.
-   adb('reverse','--remove','tcp:4317');
-   adb('reconnect');
-   await until('ritorno di adb',()=>{try{return shell('echo','ok').trim()==='ok'}catch{return false}},60);
-   assert.equal(adb('reverse','--list').trim(),'');
+   await unplug();
    player(one);
    await wait(3000);
    assert.equal((await live())[0]?.title,two.title);
@@ -338,6 +333,57 @@ async function check(server){
    go(here);
    await until('di nuovo attivo',()=>!!find(t.alone),120);
   });
+  await step('server riavviato: chat e profilo restano, il brano torna da solo',async()=>{
+   await server.stop();
+   Object.assign(server,await start('target/emulatore','0',own.env));
+   friend.move(server.url);
+   connect(server.url);
+   assert.deepEqual(await live(),[]);
+   await shows(one,60);
+   assert.equal((await friend.nearby()).data.chats.length,1);
+   await until('chat ancora aperta',()=>!!find(friend.name),20);
+  });
+  await step('cancellazione del profilo: solo dopo la conferma del server',async()=>{
+   const erase=async()=>{
+    await tap(t.delete);
+    await until('conferma della cancellazione',()=>!!find(t.delete_title));
+    await tap('button1');
+   };
+   await tap(t.profile);
+   await unplug();
+   await erase();
+   await wait(5000);
+   // Senza conferma non cambia nulla, né sul server né sul telefono.
+   assert.equal((await friend.nearby()).data.chats.length,1);
+   assert.ok(prefs().includes('name="adult"'));
+   connect(server.url);
+   await shows(one,60);
+   await erase();
+   await until('ritorno alla registrazione',()=>!!find(t.intro)&&!!find(t.adult));
+   screenshot('cancellato');
+   assert.ok(!prefs().includes('<string')&&!prefs().includes('<boolean'),prefs());
+   assert.deepEqual(notices(),[]);
+   assert.deepEqual(await live(),[]);
+   assert.deepEqual((await friend.nearby()).data.chats,[]);
+   // Il lettore continua a suonare: niente deve ricreare il profilo.
+   player(two);player(one);
+   await wait(20000);
+   assert.deepEqual(await live(),[]);
+   openApp();
+   await until('ancora la registrazione',()=>!!find(t.intro));
+   assert.ok(!prefs().includes('name="adult"'));
+  });
+  await step('nuova registrazione con un’altra identità',async()=>{
+   await tap(t.adult);
+   await tap(t.name);
+   shell('input','text','Nova');
+   await tap(t.avatar_2);
+   await tap('Deezer');
+   await tap(t.enable);
+   await shows(one);
+   await until('Intorno a te',()=>!!find(t.nearby));
+   assert.ok(!find(friend.name));
+  });
   await step('permesso revocato',async()=>{
    shell('cmd','notification','disallow_listener',LISTENER);
    await shows(null);
@@ -361,7 +407,9 @@ if(other&&!ready){
  console.error('Avvia prima node tests/emulatore.mjs, che tiene acceso il server.');
  process.exit(1);
 }
-const server=ready?{url:local,stop:async()=>{}}:await startServer(auto?'0':new URL(local).port);
+// La prova automatica non tocca il database di chi la esegue.
+const own=auto?await isolated('target/emulatore'):null;
+const server=ready?{url:local,stop:async()=>{}}:await start('target/emulatore',auto?'0':new URL(local).port,own?.env);
 let emulator;
 try{
  console.log('Avvio dell’emulatore…');
@@ -376,4 +424,5 @@ try{
 }finally{
  await emulator?.stop();
  await server.stop();
+ own?.drop();
 }

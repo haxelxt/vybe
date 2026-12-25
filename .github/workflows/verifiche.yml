@@ -5,9 +5,12 @@ permissions:
 jobs:
   server:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://vybe:vybe@127.0.0.1:5432/vybe
     steps:
       - uses: actions/checkout@v4
+      - run: docker compose up -d --wait
       - uses: actions/setup-node@v4
         with:
           node-version: 22

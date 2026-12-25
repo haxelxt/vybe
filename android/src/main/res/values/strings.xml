@@ -28,7 +28,11 @@
     <string name="avatar_2">Star</string>
     <string name="avatar_3">Cat</string>
     <string name="sharing">Sharing active</string>
-    <string name="account">Your profile is linked to this installation. Uninstalling or clearing app data removes your access.</string>
+    <string name="account">Your profile is linked to this installation. Uninstalling or clearing app data removes your access, not your profile: it stays on the server for 12 months. To remove it, delete it here first.</string>
+    <string name="delete">Delete profile</string>
+    <string name="delete_title">Delete your profile?</string>
+    <string name="delete_info">Your nickname, notes, chats and the people you blocked are deleted from the server at once, and everything is removed from this phone. This cannot be undone. Blocks set by others and reports stay.</string>
+    <string name="delete_failed">Profile not deleted: the server did not confirm. Check the connection and try again.</string>
     <string name="edit">Edit profile</string>
     <string name="invalid_name">Enter a nickname.</string>
     <string name="save">Save</string>

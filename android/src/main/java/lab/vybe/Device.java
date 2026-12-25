@@ -1,5 +1,7 @@
 package lab.vybe;
 
+import android.content.Context;
+import android.content.SharedPreferences;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 
@@ -21,6 +23,8 @@ import org.json.JSONObject;
 final class Device {
     static final ExecutorService NETWORK = Executors.newSingleThreadExecutor();
     private static final String ALIAS = "vybe.install.v1";
+    // Set while a deletion is not confirmed: the answer of the server may have been lost.
+    private static final String LEAVING = "leaving";
 
     // Called only on the serial network worker. Retain the key in Android Keystore.
     private static String credential() throws Exception {
@@ -44,14 +48,50 @@ final class Device {
         return value.toString();
     }
 
-    static void send(String name, int avatar, boolean sharing, Music.Song song) throws Exception {
-        JSONObject body = new JSONObject().put("name", name).put("avatar", avatar)
-                .put("adult", true).put("sharing", sharing)
+    static boolean enrolled(Context app) { return Bridge.prefs(app).getBoolean("adult", false); }
+
+    /** False if the profile turned out to be deleted, and nothing was sent. */
+    static boolean send(Context app, String name, int avatar, boolean sharing, Music.Song song)
+            throws Exception {
+        SharedPreferences prefs = Bridge.prefs(app);
+        JSONObject profile = new JSONObject().put("name", name).put("avatar", avatar)
+                .put("adult", true);
+        JSONObject body = new JSONObject(profile.toString()).put("sharing", sharing)
                 .put("song", song == null ? JSONObject.NULL : new JSONObject()
                         .put("title", song.title()).put("artist", song.artist()));
-        if (call("PUT", "/api/me/playback", body).code() != 204) {
-            throw new IOException("Update rejected");
+        int code = call("PUT", "/api/me/playback", body).code();
+        if (code == 404) {
+            if (prefs.getBoolean(LEAVING, false)) {
+                forget(app);
+                return false;
+            }
+            // The server creates a profile only when asked to.
+            if (call("POST", "/api/me", profile).code() == 204) {
+                code = call("PUT", "/api/me/playback", body).code();
+            }
         }
+        if (code != 204) throw new IOException("Update rejected");
+        if (prefs.contains(LEAVING)) prefs.edit().remove(LEAVING).apply();
+        return true;
+    }
+
+    /** Whether the server confirmed. Until then everything stays on the phone. */
+    static boolean delete(Context app) throws Exception {
+        Bridge.prefs(app).edit().putBoolean(LEAVING, true).commit();
+        int code = call("DELETE", "/api/me", null).code();
+        // 404: already gone, only the confirmation was lost.
+        if (code != 204 && code != 404) return false;
+        forget(app);
+        return true;
+    }
+
+    // The preferences go last: interrupted before that, the next attempt starts over.
+    private static void forget(Context app) throws Exception {
+        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
+        store.load(null);
+        store.deleteEntry(ALIAS);
+        Notices.clear(app);
+        Bridge.prefs(app).edit().clear().commit();
     }
 
     record Reply(int code, String body) {}
@@ -66,9 +106,11 @@ final class Device {
             conn.setRequestMethod(method);
             conn.setRequestProperty("Authorization", "Bearer " + credential());
             conn.setRequestProperty("Content-Type", "application/json");
-            conn.setDoOutput(true);
-            try (OutputStream out = conn.getOutputStream()) {
-                if (body != null) out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+            if (!method.equals("DELETE")) {
+                conn.setDoOutput(true);
+                try (OutputStream out = conn.getOutputStream()) {
+                    if (body != null) out.write(body.toString().getBytes(StandardCharsets.UTF_8));
+                }
             }
             int code = conn.getResponseCode();
             return new Reply(code, code == 200 ? read(conn.getInputStream()) : "");

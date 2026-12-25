@@ -4,7 +4,7 @@
 
 VYBE vuole far incontrare persone con gli stessi gusti musicali: rileva cosa ascolti, mostra chi ascolta musica vicino a te e permette di mandargli una nota. Se l'altro risponde, si apre una chat. Non è un'app di incontri.
 
-**Oggi funziona in locale.** L'app Android rileva il brano in riproduzione e mostra chi ascolta musica nelle vicinanze, con i gusti più affini in cima e tutti gli altri comunque visibili. A chiunque si può mandare una nota: se risponde, si apre la chat. Una pagina web mostra gli ascolti attivi, senza pseudonimi. Il server tiene tutto in memoria e accetta solo connessioni dallo stesso computer.
+**Oggi funziona in locale.** L'app Android rileva il brano in riproduzione e mostra chi ascolta musica nelle vicinanze, con i gusti più affini in cima e tutti gli altri comunque visibili. A chiunque si può mandare una nota: se risponde, si apre la chat. Una pagina web mostra gli ascolti attivi, senza pseudonimi. Profili, chat e blocchi stanno in PostgreSQL, con i testi cifrati; brani e posizioni attuali solo in memoria. Il server accetta solo connessioni dallo stesso computer.
 
 <p>
 <img src="docs/vicini.png" alt="Schermata Intorno a te: in alto la scheda grande di chi ascolta lo stesso artista, sotto un altro ascoltatore, in fondo il proprio brano" width="240">
@@ -19,7 +19,7 @@ Da sinistra: **Intorno a te** e la chat nell'app Android, qui in inglese, e la p
 | Fase | Stato | Cosa c'è e cosa manca |
 |---|---|---|
 | 1. App Android e invio dei brani | Provata nell'emulatore, da provare su un telefono | Rilevamento, pausa, profilo, identità per installazione e Gradle wrapper |
-| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Celle di circa 100 metri, limite all'esplorazione, ordine per affinità, note. Mancano dati persistenti e cancellazione del profilo su richiesta |
+| 2. Persone vicine, affinità e note | Provata nell'emulatore, da provare su un telefono | Celle di circa 100 metri, limite all'esplorazione, ordine per affinità, note, dati persistenti e cancellazione del profilo |
 | 3. Notifiche delle note | Provata nell'emulatore, da provare su un telefono | Avviso per note e messaggi mentre condividi, entro circa 30 secondi a telefono attivo |
 | 4. Chat | Provata nell'emulatore, da provare su un telefono | Chat di testo, blocco, sblocco e segnalazione |
 | 5. Prova tra amici | Da fare | Il server risponde solo in locale, senza HTTPS, inviti o limiti di frequenza |
@@ -51,9 +51,12 @@ flowchart TD
     subgraph computer["Computer, solo 127.0.0.1:4317"]
         playback["playback.rs<br/>profili e ascolti"]
         nearby["nearby.rs<br/>affinità, note, chat e blocchi"]
-        memory[("Memoria<br/>max 256 installazioni")]
+        memory[("Memoria<br/>brani e celle di adesso")]
+        database[("PostgreSQL<br/>profili, incontri, chat,<br/>blocchi e segnalazioni")]
         playback <--> memory
         nearby <--> memory
+        playback <--> database
+        nearby <--> database
     end
     device -->|"PUT /api/me/playback"| playback
     device <-->|"POST /api/me/nearby<br/>POST /api/people/…"| nearby
@@ -79,6 +82,10 @@ sequenceDiagram
     A->>A: Controlla app scelta e metadati
     A->>S: PUT profilo e brano, con credenziale
     S->>S: Valida i dati e calcola l'hash della credenziale
+    alt Profilo mai registrato
+        S-->>A: 404
+        A->>S: POST del profilo, poi di nuovo il PUT
+    end
     S-->>A: 204
     loop Ogni 45 secondi, finché il brano suona
         A->>S: PUT dello stesso brano
@@ -104,14 +111,16 @@ stateDiagram-v2
     Visibile --> Visibile: invio ripetuto o brano nuovo
     Visibile --> Profilo: stop, pausa o 100 s senza invii
     Profilo --> Visibile: nuovo brano
-    Profilo --> [*]: 24 ore senza richieste
+    Profilo --> [*]: cancellazione, o 12 mesi senza richieste
 ```
 
-Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. Le 24 ore ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Contano invece solo gli invii del brano per i 100 secondi. L'eliminazione avviene al primo aggiornamento successivo di un telefono qualsiasi. I blocchi restano. L'arresto del server cancella subito tutto.
+Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. I 12 mesi ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Contano invece solo gli invii del brano per i 100 secondi. Dopo un riavvio del server nessuno risulta in ascolto: ogni brano torna con il primo invio, entro 45 secondi.
 
 ### Identità del telefono
 
-Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una credenziale di 64 cifre esadecimali. Non servono email o password. Il server conserva solo l'hash SHA-256 della credenziale e accetta ogni nuova installazione, senza inviti. Disinstallare l'app o cancellarne i dati fa perdere quell'identità.
+Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una credenziale di 64 cifre esadecimali. Non servono email o password. Il server conserva solo l'hash SHA-256 della credenziale e accetta ogni nuova installazione, senza inviti, fino al limite di profili. Disinstallare l'app o cancellarne i dati fa perdere quell'identità, ma il profilo resta sul server fino a 12 mesi: per eliminarlo serve **Cancella profilo**.
+
+Nel database il profilo ha un ID interno, separato dalla credenziale: un altro modo di accedere si potrà aggiungere accanto a questo.
 
 ## Intorno a te
 
@@ -119,7 +128,7 @@ Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una crede
 
 1. chi ascolta lo stesso brano, anche in versione dal vivo o rimasterizzata;
 2. chi ascolta lo stesso artista, collaborazioni comprese;
-3. chi ascolta un artista che hai ascoltato da poco (gli ultimi 30, finché il server resta acceso);
+3. chi ascolta un artista che hai ascoltato da poco (gli ultimi 30, dimenticati dopo 24 ore senza usare l'app o con un riavvio del server);
 4. tutti gli altri.
 
 ```mermaid
@@ -147,7 +156,7 @@ L'elenco mostra al massimo 60 persone.
 - **Celle.** Il server converte subito la posizione in una cella di circa 100 metri di lato e non conserva le coordinate. Vedi chi sta nella tua cella o in una delle otto intorno: sempre entro 100 metri, mai oltre circa 280. In mezzo dipende da dove cadono i confini. Lungo rare linee est-ovest, dove cambia il numero di colonne, si arriva a circa 365.
 - **Confini.** Quando una persona passa in un'altra cella, gli elenchi cambiano dopo 15-45 secondi. Il ritardo è casuale, estratto una volta per passaggio e uguale per tutti: ripetere la richiesta o usare più telefoni non rivela il momento esatto. La prima posizione, la pausa e il blocco hanno effetto subito.
 - **Limite all'esplorazione.** Ogni posizione mostra nove celle. Un'installazione può vederne 80 subito, poi altre 320 all'ora; quelle viste nell'ultima ora non contano. A piedi non si raggiunge mai, in auto o in treno sì: l'elenco si svuota, gli altri non ti vedono e l'app lo spiega finché il limite non si ricarica. Le chat continuano. La pausa non lo azzera.
-- **ID.** Dopo un'ora in cui una persona non compare nel tuo elenco, al nuovo incontro ha un ID diverso. Resta lo stesso se tra voi c'è una nota, una chat o un blocco. I vecchi ID servono solo a bloccare e segnalare, per 30 giorni.
+- **ID.** Dopo un'ora in cui una persona non compare nel tuo elenco, al nuovo incontro ha un ID diverso. L'ora dell'ultima comparsa è precisa a 30 secondi. Resta lo stesso se tra voi c'è una nota, una chat o un blocco. I vecchi ID servono solo a bloccare e segnalare, per 30 giorni.
 - **Spostamenti.** Sono ammessi fino a 300 km/h, più 300 metri per gli errori del GPS. Uno spostamento più rapido viene ignorato: resta valida la cella precedente, senza rinnovarne la scadenza.
 - **Posizione.** Serve quella precisa e resta valida 10 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. Chi si allontana può quindi restare in elenco fino a 10 minuti. La pausa ti toglie subito dagli elenchi. L'ultima cella resta al server fino a un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 
@@ -203,9 +212,10 @@ stateDiagram-v2
 
 - **Nota.** Una sola per persona, di 280 caratteri al massimo, finché non risponde. Chi la riceve può rispondere, ignorarla o bloccare. Chi l'ha scritta non viene avvisato se è ignorata.
 - **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
-- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono e poi tornano, ma non oltre l'arresto del server. Il limite è di 200 blocchi a persona e 20.000 in tutto: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
+- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono o chi è bloccato cancella il suo. Il limite è di 200 blocchi a persona: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
 - **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. Chi è stato bloccato in due incontri con ID diversi compare due volte e va sbloccato due volte: unire le voci rivelerebbe che è la stessa persona. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
-- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server scrive nel terminale motivo, codici interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio. Non la esclude: per ora decide chi gestisce il server.
+- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server la salva, cifrata, con motivo, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio; nel terminale compaiono solo numero e motivo. Non esclude nessuno: per ora decide chi gestisce il server, con i comandi in [Segnalazioni](#segnalazioni).
+- **Cancellazione del profilo.** Da **Profilo e app**, in fondo. Vedi [Dati e cifratura](#cancellazione-del-profilo).
 
 ### Notifiche
 
@@ -217,15 +227,71 @@ Mentre condividi, con VYBE chiusa o in background, l'app chiede ogni 30 secondi 
 
 ## Avvio del server
 
-Con Rust stabile, dalla cartella del progetto:
+Servono Rust stabile e Docker. Dalla cartella del progetto, la prima volta:
 
 ```powershell
+$env:DATABASE_URL="postgres://vybe:vybe@127.0.0.1:5432/vybe"
+$env:VYBE_KEY_FILE="$HOME\.vybe\chiave"
+docker compose up -d --wait
+cargo run --locked -- chiave nuova
 cargo run --locked
 ```
 
-Apri [http://127.0.0.1:4317](http://127.0.0.1:4317). `VYBE_PORT` cambia la porta del server. L'app usa sempre la 4317 del telefono: con un'altra porta adatta il secondo valore di `adb reverse`.
+Le volte successive salta `chiave nuova`. Le due variabili valgono per il terminale in cui le imposti. Le tabelle vengono create e aggiornate all'avvio.
 
-Ctrl+C arresta il server. I file in `web` sono incorporati nel programma: riavvia con `cargo run` dopo averli modificati.
+Apri [http://127.0.0.1:4317](http://127.0.0.1:4317). Ctrl+C arresta il server, `docker compose stop` il database. I file in `web` sono incorporati nel programma: riavvia con `cargo run` dopo averli modificati.
+
+| Variabile | Significato |
+|---|---|
+| `DATABASE_URL` | Indirizzo di PostgreSQL. Obbligatoria |
+| `VYBE_KEY_FILE` | File della chiave di cifratura. Obbligatoria |
+| `VYBE_PORT` | Porta del server, predefinita 4317. L'app usa sempre la 4317 del telefono: con un'altra adatta il secondo valore di `adb reverse` |
+| `VYBE_MAX_PROFILES` | Numero massimo di profili, predefinito 10000 |
+
+[compose.yaml](compose.yaml) espone il database solo su 127.0.0.1, con una password nota: va bene in locale, non in rete. Va bene anche un PostgreSQL 17 già installato.
+
+Senza una chiave valida, o con quella di un altro database, il server non parte. Se il database non è ancora pronto, lo aspetta. Se si interrompe dopo, le richieste ricevono 503 entro circa 2 secondi e tutto riprende da solo quando torna; la pagina web continua a mostrare i brani in memoria, che scadono dopo 100 secondi.
+
+Al limite di profili le nuove iscrizioni ricevono 503, quelli esistenti continuano a funzionare. Quando i profili raggiungono l'80% del limite, il server lo scrive nel terminale. È una protezione temporanea: i limiti alle iscrizioni arriveranno con la messa online.
+
+## Dati e cifratura
+
+| Dato | Durata |
+|---|---|
+| Brano, cella e zone viste | In memoria, al massimo un giorno. Spariscono al riavvio |
+| Profilo, note e chat | Finché la persona non cancella il profilo, o 12 mesi senza richieste |
+| Incontri | 30 giorni dall'ultima comparsa, salvo nota, chat o blocco |
+| Blocchi | Finché chi li ha messi non li toglie o non cancella il proprio profilo |
+| Segnalazioni | Finché sono aperte, poi 90 giorni dalla chiusura |
+
+La pulizia avviene ogni ora, separata dalle richieste.
+
+### Cancellazione del profilo
+
+Elimina subito profilo, credenziale, incontri, note, chat, blocchi messi dalla persona e dati in memoria. Restano i blocchi messi da altri, con l'hash della credenziale che serve a farli valere, e le segnalazioni. Tolto l'ultimo blocco sparisce anche l'hash.
+
+L'app cancella preferenze, notifiche e chiave solo dopo la conferma del server. Se la risposta si perde lo scopre al primo invio successivo, e completa la cancellazione. Un profilo nasce solo con `POST /api/me`: un brano inviato in ritardo riceve 404 e non lo ricrea.
+
+### Chiave
+
+Messaggi, pseudonimi, testi delle segnalazioni e brani salvati in incontri e blocchi sono cifrati con XChaCha20-Poly1305, con un nonce casuale per ogni valore. Ogni valore è legato alla sua tabella, colonna e riga: modificato o spostato, viene rifiutato e la richiesta riceve 500. Cosa resta in chiaro è in [Privacy](docs/privacy.md#cifratura).
+
+> **Senza la chiave i dati cifrati sono persi per sempre.** Conservane una copia, ma non insieme ai backup del database: chi ha entrambi legge tutto.
+
+Per sostituirla, con il server spento:
+
+```powershell
+cargo run --locked -- chiave sostituisci
+```
+
+Il comando aggiunge una chiave nuova al file, cifra di nuovo tutto e toglie la vecchia, che finisce in un file accanto con il suffisso `.vecchia-` e il numero di versione. Serve solo per leggere i backup fatti fino a quel momento: spostala altrove o eliminala. Se il comando si interrompe, ripetilo: riprende da dove era arrivato. Poi aggiorna la copia della chiave.
+
+### Segnalazioni
+
+```powershell
+cargo run --locked -- segnalazioni           # quelle aperte, con pseudonimo e ultimo messaggio
+cargo run --locked -- segnalazioni chiudi 3  # verrà eliminata dopo 90 giorni
+```
 
 ## Simulazione senza telefono
 
@@ -237,7 +303,9 @@ node tests/simula.mjs 60       # demo di 60 secondi
 node tests/simula.mjs --prova  # prova automatica con esito
 ```
 
-La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 60 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. La prova automatica dura circa un minuto, usa un server isolato e verifica ordine, pausa, vicinanza, ritardo ai confini, spostamenti impossibili, ID opachi, note, segnalazione, sblocco, dati non validi, limite di 256 installazioni e riavvio.
+La demo usa il server già avviato, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`, con `DATABASE_URL` e `VYBE_KEY_FILE` come sopra. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 60 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. Alla fine cancellano i loro profili.
+
+La prova automatica dura circa due minuti. Le basta `DATABASE_URL`: usa un server, un database e una chiave propri, che elimina alla fine. Verifica ordine, pausa, vicinanza, ritardo ai confini, spostamenti impossibili, ID opachi, note, segnalazione, sblocco, dati non validi, riavvio, cancellazione del profilo e limite di profili.
 
 I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non viene eseguito. Per quello serve l'emulatore.
 
@@ -246,14 +314,14 @@ I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non
 ```powershell
 node tests/emulatore.mjs          # apre l'emulatore, da usare a mano
 node tests/emulatore.mjs --altro  # secondo telefono, con il primo già aperto
-node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 11 minuti
+node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 13 minuti
 ```
 
 Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubblica una sessione multimediale senza audio. Per farsi riconoscere usa l'identificativo di Deezer: in VYBE seleziona Deezer e non installarla su un telefono personale.
 
 Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi provare note e chat. Chiudi per ultimo il primo: tiene acceso il server.
 
-La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Schermate e registri finiscono in `target/emulatore`.
+La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione, riavvio del server, cancellazione del profilo e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Come la simulazione, usa un database e una chiave propri. Schermate e registri finiscono in `target/emulatore`.
 
 Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-36`, `build-tools;36.0.0`, `emulator` e `system-images;android-36;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 
@@ -287,7 +355,9 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 
 | Richiesta | Credenziale | Effetto |
 |---|---|---|
-| `PUT /api/me/playback` | `Bearer`, 64 cifre esadecimali minuscole | Aggiorna profilo e brano del telefono |
+| `POST /api/me` | `Bearer`, 64 cifre esadecimali minuscole | Registra il profilo: `{"name":"Echo","avatar":2,"adult":true}`. 503 al limite di profili |
+| `DELETE /api/me` | La stessa | Cancella il profilo |
+| `PUT /api/me/playback` | La stessa | Aggiorna profilo e brano del telefono |
 | `GET /api/me/playback` | La stessa | Rilegge i propri dati |
 | `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni e persone bloccate. `limited` è `true` oltre il limite all'esplorazione |
 | `POST /api/people/{id}/note` | La stessa | Scrive una nota o un messaggio: `{"text":"Ciao"}` |
@@ -297,7 +367,9 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 | `POST /api/people/{id}/report` | La stessa | Segnala e blocca: `{"reason":"spam"}`, oppure `harassment`, `minor`, `other`. Con 507 la segnalazione è registrata, il blocco no |
 | `GET /api/live` | Nessuna | Elenca titolo, artista e avatar degli ascolti attivi, dal più recente |
 
-`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby`. Dopo un'ora senza comparire vale solo per `block`, `unblock` e `report`, fino a 30 giorni dall'ultima comparsa: le risposte sono identiche che la persona sia vicina, lontana o senza più un profilo, e il blocco mostra avatar e brano di allora. Il server ricorda fino a 2.000 incontri per telefono e 100.000 in tutto; oltre elimina i più vecchi. Con un ID inesistente, scaduto o ricevuto da un altro telefono, la risposta è 404.
+Senza un profilo registrato ogni altra richiesta con credenziale riceve 404. Con il database non disponibile riceve 503.
+
+`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby`. Dopo un'ora senza comparire vale solo per `block`, `unblock` e `report`, fino a 30 giorni dall'ultima comparsa: le risposte sono identiche che la persona sia vicina, lontana o in pausa, e il blocco mostra avatar e brano di allora. Il server ricorda fino a 2.000 incontri per telefono; oltre elimina i più vecchi. Con un ID inesistente, scaduto, ricevuto da un altro telefono o di chi ha cancellato il profilo, la risposta è 404.
 
 Esempio di corpo per il `PUT`. Senza un brano, `song` è `null`:
 
@@ -317,12 +389,21 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 
 | Percorso | Contenuto |
 |---|---|
-| [src/main.rs](src/main.rs) | Avvio, controllo dell'host e intestazioni di sicurezza |
-| [src/playback.rs](src/playback.rs) | API, validazione, scadenze ed elenco degli ascolti |
+| [src/main.rs](src/main.rs) | Avvio, comandi, controllo dell'host e intestazioni di sicurezza |
+| [src/database.rs](src/database.rs) | Connessioni, errori, attese e pulizia periodica |
+| [src/seal.rs](src/seal.rs) | Cifratura e file della chiave |
+| [src/rotate.rs](src/rotate.rs) | Sostituzione della chiave |
+| [src/profile.rs](src/profile.rs) | Identità, registrazione, scadenza e cancellazione |
+| [src/playback.rs](src/playback.rs) | Brani attuali, in memoria, ed elenco degli ascolti |
 | [src/grid.rs](src/grid.rs) | Celle, vicinanza, ritardo ai confini, controllo degli spostamenti e limite all'esplorazione |
+| [src/nearby.rs](src/nearby.rs) | Persone vicine, affinità e richieste sulle persone |
 | [src/contacts.rs](src/contacts.rs) | Incontri e ID temporanei |
+| [src/chats.rs](src/chats.rs) | Note e chat |
 | [src/blocks.rs](src/blocks.rs) | Blocchi, indipendenti dai profili |
-| [src/nearby.rs](src/nearby.rs) | Persone vicine, affinità, note, chat e segnalazione |
+| [src/reports.rs](src/reports.rs) | Blocco, sblocco e segnalazioni |
+| [src/tests.rs](src/tests.rs) | Prove con il database |
+| [migrations](migrations) | Schema del database |
+| [examples/database.rs](examples/database.rs) | Database usa e getta per le prove con Node |
 | [src/web.rs](src/web.rs) | File della pagina incorporati nel server |
 | [web](web) | Pagina In ascolto, in italiano e inglese |
 | [android/src/main](android/src/main) | App Android, in italiano e inglese |
@@ -332,7 +413,7 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 
 ## Verifiche
 
-Con Node 22 o successivo e Chrome:
+Con Node 22 o successivo, Chrome e `DATABASE_URL` impostata. Ogni prova crea ed elimina il proprio database, senza toccare quello indicato: serve un utente che possa crearne.
 
 ```powershell
 cargo test --locked

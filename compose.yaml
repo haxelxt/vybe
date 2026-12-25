@@ -1,0 +1,19 @@
+# Solo per lo sviluppo in locale: la password è nota, la porta non esce dal computer.
+services:
+  database:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: vybe
+      POSTGRES_PASSWORD: vybe
+      POSTGRES_DB: vybe
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - dati:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "vybe"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+volumes:
+  dati:

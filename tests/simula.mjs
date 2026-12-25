@@ -2,13 +2,11 @@
 //   node tests/simula.mjs            demo continua, da guardare nel browser (Ctrl+C per uscire)
 //   node tests/simula.mjs 60         la stessa demo, per 60 secondi
 //   node tests/simula.mjs --prova    prova automatica su un server isolato
-import {spawn,execFileSync} from 'node:child_process';
-import {once} from 'node:events';
 import {createHash} from 'node:crypto';
-import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as wait} from 'node:timers/promises';
+import {build,isolated,start} from './server.mjs';
 
 const HEARTBEAT=45000; // Come in Bridge.java.
 const NEARBY=3000; // Come in Around.java.
@@ -21,34 +19,28 @@ const songs=[['Midnight City','M83'],['Intro','The xx'],['Teardrop','Massive Att
  ['Dreams','Fleetwood Mac'],['Hyperballad','Björk'],['Redbone','Childish Gambino']]
  .map(([title,artist])=>({title,artist}));
 
-async function startServer(dir,port){
- execFileSync('cargo',['build','--locked','--target-dir',dir],{stdio:'inherit'});
- const server=spawn(dir+'/debug/vybe'+(process.platform==='win32'?'.exe':''),[],
-  {env:{...process.env,VYBE_PORT:port},windowsHide:true,stdio:['ignore','pipe','inherit']});
- const stopped=once(server,'exit');
- const [line]=await Promise.race([once(createInterface({input:server.stdout}),'line'),stopped]);
- const url=String(line).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
- if(!url)throw Error('Il server non si è avviato');
- return {url,stop:async()=>{server.kill();await stopped}};
-}
-
 // Una credenziale stabile per telefono, chiaramente finta.
 export const phone=(url,number)=>({
+ move(next){url=next},
  name:names[number%names.length],avatar:number%4,
  key:createHash('sha256').update('vybe-telefono-finto-'+number).digest('hex'),
- async send(song,{key=this.key,...changes}={}){
-  const response=await fetch(url+'/api/me/playback',{method:'PUT',
+ async call(method,path,body,key=this.key){
+  const response=await fetch(url+path,{method,
    headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
-   body:JSON.stringify({name:this.name,avatar:this.avatar,adult:true,sharing:!!song,song,...changes}),
-   signal:AbortSignal.timeout(2500)});
-  return response.status;
- },
- async post(path,body){
-  const response=await fetch(url+path,{method:'POST',
-   headers:{'Content-Type':'application/json',Authorization:'Bearer '+this.key},
-   body:JSON.stringify(body),signal:AbortSignal.timeout(2500)});
+   body:body&&JSON.stringify(body),signal:AbortSignal.timeout(2500)});
   return {status:response.status,data:response.status===200?await response.json():null};
  },
+ // Come l'app: aggiorna il profilo e lo registra solo se il server non lo conosce.
+ async send(song,{key=this.key,...changes}={}){
+  const profile={name:this.name,avatar:this.avatar,adult:true};
+  const put=()=>this.call('PUT','/api/me/playback',{...profile,sharing:!!song,song,...changes},key);
+  const {status}=await put();
+  if(status!==404)return status;
+  const joined=await this.call('POST','/api/me',profile,key);
+  return joined.status===204?(await put()).status:joined.status;
+ },
+ post(path,body){return this.call('POST',path,body)},
+ leave(){return this.call('DELETE','/api/me')},
  nearby(place=null){return this.post('/api/me/nearby',{place})},
  write(person,text){return this.post(`/api/people/${person}/note`,{text})},
  act(person,action,body={}){return this.post(`/api/people/${person}/${action}`,body)}
@@ -57,10 +49,15 @@ export const phone=(url,number)=>({
 const live=async url=>(await fetch(url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
 
 async function check(){
- let server=await startServer('target/browser','0');
+ const dir='target/browser';
+ build(dir);
+ const {env,drop}=await isolated(dir);
+ env.VYBE_MAX_PROFILES='300';
+ let server;
  const step=async(label,action)=>{await action();console.log('✔ '+label)};
  const titles=async()=>(await live(server.url)).map(s=>s.title);
  try{
+  server=await start(dir,'0',env);
   const [a,b,c]=[0,1,2].map(n=>phone(server.url,n));
   await step('elenco vuoto all’avvio',async()=>assert.deepEqual(await live(server.url),[]));
   await step('tre telefoni, dal più recente, senza nomi',async()=>{
@@ -152,21 +149,52 @@ async function check(){
    assert.equal(await a.send({title:'x'.repeat(3000),artist:'M83'}),400);
    assert.deepEqual(await live(server.url),before);
   });
-  await step('256 telefoni insieme, il successivo è rifiutato',async()=>{
-   const crowd=await Promise.all(Array.from({length:253},(_,n)=>phone(server.url,n+3).send(songs[n%songs.length])));
-   assert.ok(crowd.every(status=>status===204));
-   assert.equal((await live(server.url)).length,256);
-   assert.equal(await phone(server.url,256).send(songs[0]),503);
+  await step('dopo un riavvio restano profili, chat e blocchi, ma nessun brano',async()=>{
+   const [{person}]=(await a.nearby()).data.people;
+   assert.equal((await a.write(person,'Di nuovo')).status,204);
+   assert.equal((await c.write((await c.nearby()).data.chats[0].person,'Sono qui')).status,204);
+   await b.send(songs[1]);
+   // Era lontano: l'arrivo si vede dopo 15-45 secondi.
+   let other;
+   for(const end=Date.now()+47000;!other&&Date.now()<end;await wait(1000))[other]=(await b.nearby(here)).data.people;
+   assert.equal((await b.act(other.person,'block')).status,204);
+   const before=[(await a.nearby()).data.chats,(await b.nearby()).data.blocked];
+   assert.deepEqual([before[0][0].messages.length,before[1].length],[2,1]);
+   await server.stop();
+   server=await start(dir,'0',env);
+   [a,b,c].forEach(p=>p.move(server.url));
+   assert.deepEqual(await live(server.url),[]);
+   const after=(await a.nearby()).data;
+   assert.deepEqual([after.visible,after.people],[false,[]]);
+   assert.deepEqual([after.chats,(await b.nearby()).data.blocked],before);
    assert.equal(await a.send(songs[0]),204);
   });
-  await step('il riavvio del server cancella tutto',async()=>{
-   await server.stop();
-   server=await startServer('target/browser','0');
-   assert.deepEqual(await live(server.url),[]);
+  await step('il profilo cancellato sparisce e un invio in ritardo non lo ricrea',async()=>{
+   assert.equal(await c.send(songs[2]),204);
+   assert.equal((await c.leave()).status,204);
+   assert.deepEqual(await titles(),[songs[0].title]);
+   assert.deepEqual((await a.nearby()).data.chats,[]);
+   const late={name:c.name,avatar:c.avatar,adult:true,sharing:true,song:songs[2]};
+   assert.equal((await c.call('PUT','/api/me/playback',late)).status,404);
+   assert.equal((await c.nearby(here)).status,404);
+   assert.equal((await c.leave()).status,404);
+   assert.deepEqual(await titles(),[songs[0].title]);
+  });
+  await step('oltre 256 telefoni insieme, poi il limite configurato',async()=>{
+   // A gruppi: sono tutte iscrizioni nuove e avvengono una alla volta.
+   for(let n=3;n<301;n+=20){
+    const group=Array.from({length:Math.min(20,301-n)},(_,k)=>phone(server.url,n+k).send(songs[k%songs.length]));
+    assert.ok((await Promise.all(group)).every(status=>status===204));
+   }
+   assert.equal(await phone(server.url,301).send(songs[0]),503);
+   assert.equal((await live(server.url)).length,299);
+   assert.equal(await a.send(songs[1]),204);
+   assert.equal(await phone(server.url,300).send(songs[1]),204);
   });
   console.log('Prova superata');
  }finally{
-  await server.stop();
+  await server?.stop();
+  drop();
  }
 }
 
@@ -175,7 +203,8 @@ async function demo(seconds){
  let url='http://127.0.0.1:'+port,server;
  // Usa il server già avviato, altrimenti ne avvia uno.
  if(!await live(url).then(Array.isArray,()=>false)){
-  server=await startServer('target',port);
+  build('target');
+  server=await start('target',port);
   url=server.url;
  }
  console.log(`Apri ${url}  |  ${names.length} telefoni finti  |  Ctrl+C per uscire`);
@@ -215,9 +244,9 @@ async function demo(seconds){
    }
   }catch(error){if(!end.signal.aborted)throw error}
  })()]));
- // Non lasciare brani finti su un server che resta acceso.
- if(server)await server.stop();
- else await Promise.allSettled(phones.map(p=>p.send(null)));
+ // Non lasciare profili finti nel database.
+ await Promise.allSettled(phones.map(p=>p.leave()));
+ await server?.stop();
  console.log('Simulazione terminata');
 }
 

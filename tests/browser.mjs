@@ -1,15 +1,16 @@
 // Prova la pagina in Chrome con un server isolato e telefoni simulati via HTTP.
-import {spawn,execFileSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import {once} from 'node:events';
-import {createInterface} from 'node:readline';
 import assert from 'node:assert/strict';
 import {setTimeout as wait} from 'node:timers/promises';
+import {build,isolated,start} from './server.mjs';
+import {phone as simulated} from './simula.mjs';
 
 const windows=process.platform==='win32';
 const chrome=process.env.CHROME_PATH||(windows?'C:/Program Files/Google/Chrome/Application/chrome.exe':'google-chrome');
 const dir='target/browser';
-execFileSync('cargo',['build','--locked','--target-dir',dir],{stdio:'inherit'});
+build(dir);
 const profile=fs.mkdtempSync(dir+'/profilo-');
 const p=spawn(chrome,['--remote-debugging-pipe','--headless=new','--disable-background-networking','--no-first-run',
  '--disable-sync','--no-default-browser-check','--user-data-dir='+fs.realpathSync(profile)],
@@ -34,18 +35,12 @@ const send=(method,params={},sessionId)=>new Promise((resolve,reject)=>{
 });
 
 async function scenario(width,height){
- const server=spawn(dir+'/debug/vybe'+(windows?'.exe':''),[],
-  {env:{...process.env,VYBE_PORT:'0'},windowsHide:true,stdio:['ignore','pipe','inherit']});
- const stopped=once(server,'exit');
+ const {env,drop}=await isolated(dir);
+ let server;
  try{
-  const [line]=await Promise.race([once(createInterface({input:server.stdout}),'line'),stopped]);
-  const url=line.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-  const phone=async(key,name,avatar,song)=>{
-   const response=await fetch(url+'/api/me/playback',{method:'PUT',
-    headers:{'Content-Type':'application/json',Authorization:'Bearer '+key.repeat(64)},
-    body:JSON.stringify({name,avatar,adult:true,sharing:!!song,song})});
-   assert.equal(response.status,204);
-  };
+  server=await start(dir,'0',env);
+  const {url}=server,phones={a:simulated(url,0),b:simulated(url,1)};
+  const phone=async(key,name,avatar,song)=>assert.equal(await phones[key].send(song,{name,avatar}),204);
   const {targetId}=await send('Target.createTarget',{url:'about:blank'});
   const {sessionId:s}=await send('Target.attachToTarget',{targetId,flatten:true});
   await send('Runtime.enable',{},s);
@@ -96,15 +91,14 @@ async function scenario(width,height){
   await phone('a','Ada',0,null);
   await until("!$('#empty').hidden");
   await shot('vuoto-it');
-  server.kill();
-  await stopped;
+  await server.stop();
   await until("$('#status').textContent===messages.it.network&&$('#empty').hidden");
   assert.deepEqual(errors,[]);
   await send('Target.closeTarget',{targetId});
   console.log(width+' × '+height+' superato');
  }finally{
-  if(server.exitCode===null&&!server.signalCode)server.kill();
-  await stopped;
+  await server?.stop();
+  drop();
  }
 }
 

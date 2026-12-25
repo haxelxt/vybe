@@ -1,100 +1,107 @@
 //! Blocks last until whoever set them lifts them, whatever happens to the profiles.
-use crate::playback::{Device, Song};
-use std::collections::HashMap;
+use crate::{
+    contacts::{open_song, seal_song},
+    database::Result,
+    playback::Song,
+    seal::{Keys, Place, hex},
+};
+use serde::Serialize;
+use sqlx::PgConnection;
+use std::collections::HashSet;
 
-// Reaching a limit refuses new blocks: the existing ones are never dropped.
-pub const PER_PERSON: usize = 200;
-const TOTAL: usize = 20_000;
+// Reaching the limit refuses new blocks: the existing ones are never dropped.
+pub const PER_PERSON: i64 = 200;
 
-/// Only what the blocker could already see, to recognise the person later.
+/// Only what the owner could already see, to recognise the person later.
 pub struct Block {
-    pub person: Device,
-    pub handle: String,
+    pub owner: i64,
+    pub handle: Vec<u8>,
+    pub person: i64,
     pub avatar: u8,
     pub name: Option<String>,
     pub song: Option<Song>,
 }
 
-/// By whoever set them: each person can only lift their own.
-#[derive(Default)]
-pub struct Blocks {
-    by: HashMap<Device, Vec<Block>>,
-    total: usize,
-}
-
 #[derive(Debug, PartialEq)]
 pub struct Full;
 
-impl Blocks {
-    pub fn of(&self, id: &Device) -> &[Block] {
-        self.by.get(id).map_or(&[], Vec::as_slice)
-    }
-
-    pub fn between(&self, a: &Device, b: &Device) -> bool {
-        let has =
-            |by: &Device, person: &Device| self.of(by).iter().any(|block| block.person == *person);
-        has(a, b) || has(b, a)
-    }
-
-    pub fn add(&mut self, by: Device, block: Block) -> Result<(), Full> {
-        let mine = self.of(&by);
-        if mine.iter().any(|known| known.handle == block.handle) {
-            return Ok(());
-        }
-        if mine.len() >= PER_PERSON || self.total >= TOTAL {
-            return Err(Full);
-        }
-        self.by.entry(by).or_default().push(block);
-        self.total += 1;
-        Ok(())
-    }
-
-    /// The person behind a lifted block.
-    pub fn remove(&mut self, by: &Device, handle: &str) -> Option<Device> {
-        let mine = self.by.get_mut(by)?;
-        let block = mine.remove(mine.iter().position(|block| block.handle == handle)?);
-        if mine.is_empty() {
-            self.by.remove(by);
-        }
-        self.total -= 1;
-        Some(block.person)
-    }
+#[derive(Serialize)]
+pub struct Blocked {
+    pub person: String,
+    pub avatar: u8,
+    pub name: Option<String>,
+    pub song: Option<Song>,
 }
 
-#[cfg(test)]
-pub mod tests {
-    use super::*;
+/// Everybody hidden from this person, on either side of a block.
+pub async fn hidden(db: &mut PgConnection, id: i64) -> Result<HashSet<i64>> {
+    let people: Vec<i64> = sqlx::query_scalar(
+        "SELECT person FROM blocks WHERE owner = $1
+         UNION ALL SELECT owner FROM blocks WHERE person = $1",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    Ok(people.into_iter().collect())
+}
 
-    pub fn block(number: usize) -> Block {
-        let mut person = [0; 32];
-        person[..8].copy_from_slice(&number.to_le_bytes());
-        Block {
-            person,
-            handle: format!("handle {number}"),
-            avatar: 0,
-            name: None,
-            song: None,
-        }
+/// Both profiles must be locked. Blocking again the same meeting changes nothing.
+pub async fn add(
+    db: &mut PgConnection,
+    keys: &Keys,
+    block: Block,
+) -> Result<std::result::Result<(), Full>> {
+    let (count, known): (i64, bool) = sqlx::query_as(
+        "SELECT count(*), coalesce(bool_or(handle = $2), false) FROM blocks WHERE owner = $1",
+    )
+    .bind(block.owner)
+    .bind(&block.handle)
+    .fetch_one(&mut *db)
+    .await?;
+    if known {
+        return Ok(Ok(()));
     }
+    if count >= PER_PERSON {
+        return Ok(Err(Full));
+    }
+    let name = Place::BlockedName(block.owner, &block.handle);
+    let song = Place::BlockedSong(block.owner, &block.handle);
+    sqlx::query(
+        "INSERT INTO blocks (owner, handle, person, avatar, name, song, key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    )
+    .bind(block.owner)
+    .bind(&block.handle)
+    .bind(block.person)
+    .bind(i16::from(block.avatar))
+    .bind(block.name.map(|text| keys.seal(name, &text)))
+    .bind(seal_song(keys, song, block.song.as_ref()))
+    .bind(keys.latest())
+    .execute(db)
+    .await?;
+    Ok(Ok(()))
+}
 
-    #[test]
-    fn limits_refuse_new_blocks_and_keep_the_old_ones() {
-        let mut blocks = Blocks::default();
-        let phone = |n: usize| block(n + 1_000_000).person;
-        for n in 0..TOTAL {
-            assert_eq!(blocks.add(phone(n / PER_PERSON), block(n)), Ok(()));
-        }
-        // One person's limit, then everybody's.
-        assert_eq!(blocks.add(phone(0), block(TOTAL)), Err(Full));
-        assert_eq!(blocks.add(phone(TOTAL), block(0)), Err(Full));
-        // Blocking the same person again is not a new block.
-        assert_eq!(blocks.add(phone(0), block(0)), Ok(()));
-        for n in 0..TOTAL {
-            assert!(blocks.between(&block(n).person, &phone(n / PER_PERSON)));
-        }
-        assert!(blocks.remove(&phone(1), "handle 0").is_none());
-        assert_eq!(blocks.remove(&phone(0), "handle 0"), Some(block(0).person));
-        assert_eq!(blocks.add(phone(1), block(TOTAL)), Err(Full));
-        assert_eq!(blocks.add(phone(TOTAL), block(0)), Ok(()));
-    }
+/// In the order they were set.
+pub async fn list(db: &mut PgConnection, keys: &Keys, owner: i64) -> Result<Vec<Blocked>> {
+    type Row = (Vec<u8>, i16, Option<Vec<u8>>, Option<Vec<u8>>, i32);
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT handle, avatar, name, song, key FROM blocks WHERE owner = $1 ORDER BY made",
+    )
+    .bind(owner)
+    .fetch_all(db)
+    .await?;
+    rows.into_iter()
+        .map(|(handle, avatar, name, song, key)| {
+            let name = name
+                .map(|text| keys.open(key, Place::BlockedName(owner, &handle), &text))
+                .transpose()?;
+            Ok(Blocked {
+                person: hex(&handle),
+                avatar: avatar as u8,
+                name,
+                song: open_song(keys, key, Place::BlockedSong(owner, &handle), song)?,
+            })
+        })
+        .collect()
 }

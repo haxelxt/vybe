@@ -5,11 +5,14 @@ edition = "2024"
 
 [dependencies]
 axum = "0.8"
-tokio = { version = "1", features = ["macros","rt-multi-thread","net"] }
+tokio = { version = "1", features = ["macros","rt-multi-thread","net","sync","time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 getrandom = "0.4"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "time"] }
+chacha20poly1305 = "0.11"
+time = "0.3.55"
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

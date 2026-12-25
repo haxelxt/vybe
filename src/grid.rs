@@ -224,13 +224,17 @@ impl Budget {
         }
     }
 
+    pub fn forget(&mut self, now: Instant) {
+        self.looked
+            .retain(|_, last| now.duration_since(*last) < REMEMBERED);
+    }
+
     /// Pays for the cells visible from here, or for none if they are too many.
     pub fn look(&mut self, cell: Cell, now: Instant) -> bool {
         let hours = now.duration_since(self.at).as_secs_f64() / 3600.0;
         self.left = (self.left + hours * CELLS_PER_HOUR).min(CELLS);
         self.at = now;
-        self.looked
-            .retain(|_, last| now.duration_since(*last) < REMEMBERED);
+        self.forget(now);
         let unseen = cell.around().filter(|c| !self.looked.contains_key(c));
         let cost = unseen.count() as f64;
         if cost > self.left {

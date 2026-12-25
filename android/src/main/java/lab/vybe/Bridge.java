@@ -2,6 +2,7 @@ package lab.vybe;
 
 import android.content.ComponentName;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
@@ -163,9 +164,13 @@ public class Bridge extends NotificationListenerService {
         int avatar = settings.getInt("avatar", 0);
         display(R.string.syncing);
         Device.NETWORK.execute(() -> {
-            if (revision != version) return;
+            // The profile may have been deleted since this was queued.
+            if (revision != version || !Device.enrolled(app)) return;
             try {
-                Device.send(name, avatar, sharing, song);
+                if (!Device.send(app, name, avatar, sharing, song)) {
+                    MAIN.post(() -> forgotten(app));
+                    return;
+                }
                 MAIN.post(() -> {
                     if (revision != version) return;
                     display(!sharing ? R.string.paused : song == null ? R.string.ready : R.string.sent);
@@ -179,6 +184,40 @@ public class Bridge extends NotificationListenerService {
                 });
             }
         });
+    }
+
+    /** Deletes the profile. Nothing changes on the phone unless the server confirms. */
+    static void leave(Context context, Runnable failed) {
+        Context app = context.getApplicationContext();
+        revision++;
+        if (timer != null) MAIN.removeCallbacks(timer);
+        display(R.string.syncing);
+        Device.NETWORK.execute(() -> {
+            boolean done = false;
+            try {
+                done = Device.delete(app);
+            } catch (Exception unavailable) {
+                // Explained by the caller.
+            }
+            boolean gone = done;
+            MAIN.post(() -> {
+                if (gone) {
+                    forgotten(app);
+                } else {
+                    failed.run();
+                    sync(app);
+                }
+            });
+        });
+    }
+
+    // Back to how VYBE was before registering.
+    private static void forgotten(Context app) {
+        boolean onScreen = observer != null || Around.watched();
+        configure(app);
+        Around.reset();
+        if (onScreen) app.startActivity(new Intent(app, Setup.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
     }
 
     private static void later(Context app, int delay) {

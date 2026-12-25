@@ -8,7 +8,7 @@
 - [x] Credenziale per installazione nell'Android Keystore. Il server ne conserva solo l'hash.
 - [x] Elenco anonimo degli ascolti attivi, in italiano e inglese.
 - [x] Modifica di pseudonimo e avatar dall'app.
-- [x] Scadenza dei brani, limite alle installazioni e pulizia di quelle inattive.
+- [x] Scadenza dei brani, limite ai profili e pulizia di quelli inattivi.
 - [x] Prova nell'emulatore con un lettore finto.
 - [ ] Prova su un telefono reale: accesso alle notifiche, cambio brano, pausa, USB scollegato.
 
@@ -18,8 +18,9 @@
 - [x] Nota a chiunque sia vicino. La risposta apre la chat e mostra gli pseudonimi.
 - [x] Blocco di una persona.
 - [x] Notifica Android per note e messaggi ricevuti.
-- [x] Segnalazione, che arriva nel terminale del server, e sblocco.
-- [ ] Dati persistenti e cancellazione del profilo su richiesta.
+- [x] Segnalazione e sblocco.
+- [x] Dati persistenti in PostgreSQL: profili, incontri, note, chat, blocchi e segnalazioni.
+- [x] Cancellazione del profilo dall'app, che un invio in ritardo non può annullare.
 - [ ] Prova su telefoni reali: precisione della posizione al chiuso e consumo.
 
 ## Prima di uscire da localhost
@@ -33,8 +34,16 @@
 - [x] ID che cambiano tra incontri a più di un'ora di distanza. Quelli vecchi servono solo a bloccare e segnalare, per 30 giorni.
 - [x] Blocchi indipendenti dai profili: restano finché chi li ha messi non li toglie, con un tetto che non elimina quelli esistenti.
 - [x] Android 16 (API 36), richiesto da Google Play. Provato negli emulatori con Android 16, 15 e 8, anche su schermi grandi e con la tastiera aperta.
+- [x] Identità interna separata dalla credenziale, pronta per altri modi di accedere.
+- [x] Durata definita per ogni dato e pulizia periodica: 12 mesi per i profili, 30 giorni per gli incontri, 90 per le segnalazioni chiuse.
+- [x] Messaggi, pseudonimi, brani e testi delle segnalazioni cifrati nel database, con una chiave sostituibile.
+- [x] Interruzioni del database: 503 e ripresa senza riavvio.
+- [x] Limite di profili configurabile, 10000 al posto di 256, con avviso all'80%.
+- [x] Archivio delle segnalazioni, con comandi per leggerle e chiuderle.
 - [x] Strumenti di build aggiornati: Gradle 9.9.4 e plugin Android 9.5.3, con JDK 17.
 - [ ] Limite alle installazioni create in serie, che aggirano il controllo degli spostamenti.
 - [ ] HTTPS, registrazione controllata delle installazioni e limiti di frequenza.
 - [ ] Accesso protetto all'elenco degli ascolti.
-- [ ] Gestione delle segnalazioni: archivio ed esclusione di un'installazione.
+- [ ] Esclusione di un'installazione dopo una segnalazione.
+- [ ] Prova di `compose.yaml` con Docker.
+- [ ] Backup del database e prova di ripristino, con la chiave conservata a parte.

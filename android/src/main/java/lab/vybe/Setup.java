@@ -1,6 +1,7 @@
 package lab.vybe;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -29,7 +30,7 @@ public class Setup extends Activity {
     private Button toggle;
     private Set<String> selected;
     private int avatar;
-    private boolean editing;
+    private boolean editing, enrolled;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -61,6 +62,12 @@ public class Setup extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        // Deleted while this page was in the background.
+        if (enrolled && !Device.enrolled(this)) {
+            startActivity(new Intent(this, Setup.class));
+            finish();
+            return;
+        }
         Bridge.observe(this::refresh);
         refresh();
     }
@@ -120,7 +127,7 @@ public class Setup extends Activity {
         logo.setContentDescription(getString(R.string.app_name));
         logo.setScaleType(ImageView.ScaleType.FIT_START);
         layout.addView(logo, dp(115), dp(32));
-        boolean enrolled = prefs.getBoolean("adult", false);
+        enrolled = Device.enrolled(this);
         if (enrolled && !editing) {
             name = null;
             TextView user = text(0, 25, WHITE, 24);
@@ -172,6 +179,7 @@ public class Setup extends Activity {
         });
         if (!enrolled) button(R.string.enable, true).setOnClickListener(v -> start());
         text(R.string.account, 14, SOFT, 24);
+        if (enrolled && !editing) button(R.string.delete, false).setOnClickListener(this::confirmDelete);
         scroll.addView(layout);
         setContentView(scroll);
         refresh();
@@ -227,6 +235,19 @@ public class Setup extends Activity {
             button(R.string.save, true).setOnClickListener(v -> save());
             button(R.string.cancel, false).setOnClickListener(v -> edit(false));
         }
+    }
+
+    private void confirmDelete(View button) {
+        new AlertDialog.Builder(this).setTitle(R.string.delete_title).setMessage(R.string.delete_info)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (d, w) -> {
+                    button.setEnabled(false);
+                    // Once confirmed, this page starts over from the registration.
+                    Bridge.leave(this, () -> {
+                        button.setEnabled(true);
+                        explain(R.string.delete_failed);
+                    });
+                }).show();
     }
 
     private void highlight(LinearLayout row) {

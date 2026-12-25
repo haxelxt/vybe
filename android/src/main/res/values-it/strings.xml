@@ -28,7 +28,11 @@
     <string name="avatar_2">Stella</string>
     <string name="avatar_3">Gatto</string>
     <string name="sharing">Condivisione attiva</string>
-    <string name="account">Il profilo è legato a questa installazione. Se disinstalli VYBE o cancelli i dati dell’app perdi l’accesso.</string>
+    <string name="account">Il profilo è legato a questa installazione. Se disinstalli VYBE o cancelli i dati dell’app perdi l’accesso, ma il profilo resta sul server per 12 mesi. Per eliminarlo, cancellalo prima da qui.</string>
+    <string name="delete">Cancella profilo</string>
+    <string name="delete_title">Cancellare il profilo?</string>
+    <string name="delete_info">Pseudonimo, note, chat e persone che hai bloccato vengono eliminati subito dal server, e tutto viene rimosso da questo telefono. Non si può annullare. Restano i blocchi messi da altri e le segnalazioni.</string>
+    <string name="delete_failed">Profilo non cancellato: il server non ha confermato. Controlla il collegamento e riprova.</string>
     <string name="edit">Modifica profilo</string>
     <string name="invalid_name">Inserisci uno pseudonimo.</string>
     <string name="save">Salva</string>

@@ -5,3 +5,5 @@
 /android/finto/build/
 /android/local.properties
 /android/.idea/
+/.env
+/chiave*

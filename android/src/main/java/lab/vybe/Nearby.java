@@ -97,6 +97,12 @@ public class Nearby extends Activity {
     @Override protected void onResume() {
         super.onResume();
         if (isFinishing()) return;
+        // Deleted while this page was in the background.
+        if (!prefs.getBoolean("adult", false)) {
+            startActivity(new Intent(this, Setup.class));
+            finish();
+            return;
+        }
         profile.setImageResource(Look.AVATARS[prefs.getInt("avatar", 0)]);
         Bridge.observe(this::render);
         Around.watch(this, this::render);
@@ -104,7 +110,7 @@ public class Nearby extends Activity {
     }
 
     @Override protected void onPause() {
-        if (list != null) {
+        if (list != null && Around.watched()) {
             Bridge.observe(null);
             Around.stop();
         }

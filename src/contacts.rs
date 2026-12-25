@@ -1,243 +1,251 @@
 //! How a viewer refers to the people they met: random, different for every viewer
 //! and, after an hour apart, for every meeting.
-use crate::playback::{Device, Song};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
+use crate::{
+    database::Result,
+    now::Now,
+    playback::Song,
+    seal::{Keys, Place, hex},
 };
+use sqlx::PgConnection;
+use std::{collections::HashMap, time::Duration};
+use time::OffsetDateTime;
 
 // Apart for this long, the next meeting is with somebody new.
 const APART: Duration = Duration::from_secs(60 * 60);
-// How long somebody met can still be blocked and reported.
+// How long somebody met can still be blocked and reported. The cleanup only comes later.
 const RETENTION: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-const SWEEP: Duration = Duration::from_secs(60);
-// Beyond these the oldest meetings go first, a hundredth at a time.
-const PER_VIEWER: usize = 2_000;
-const TOTAL: usize = 100_000;
+// Lists are read every few seconds: the last time is no more precise than this.
+const SEEN: Duration = Duration::from_secs(30);
+// Beyond this the oldest meetings of the same viewer go first, a few more than needed.
+const PER_VIEWER: i64 = 2_000;
+const SPARE: i64 = 20;
+
+/// Whether a note, a chat or a block of theirs ties the viewer to the person.
+macro_rules! tied {
+    () => {
+        "(EXISTS (SELECT 1 FROM chats t WHERE t.low = least(c.viewer, c.person)
+            AND t.high = greatest(c.viewer, c.person))
+          OR EXISTS (SELECT 1 FROM blocks b WHERE b.owner = c.viewer AND b.person = c.person))"
+    };
+}
+pub(crate) use tied;
+
+/// Somebody who appears to a viewer, with a song if in the list and without one if
+/// they wrote.
+pub struct Appearance {
+    pub person: i64,
+    pub avatar: u8,
+    pub song: Option<Song>,
+}
 
 /// One meeting, with only what the viewer saw then: using an old handle must not
 /// tell anything newer.
 pub struct Contact {
-    pub handle: String,
-    // Only to keep lists in a stable order.
-    pub since: u64,
+    pub person: i64,
+    // False for a handle left from an earlier meeting.
+    pub current: bool,
     pub avatar: u8,
     pub song: Option<Song>,
-    seen: Instant,
-    // Blocked under another handle: this one must not come back either.
-    retired: bool,
 }
 
-/// Whether a note, a chat or a block of theirs ties a viewer to a person.
-type Tied<'a> = &'a dyn Fn(&Device, &Device) -> bool;
-type People = HashMap<Device, Vec<Contact>>;
-
-/// Kept apart from the profiles: a missing one would tell that somebody has not
-/// used VYBE for a day.
-#[derive(Default)]
-pub struct Contacts {
-    // For every person the newest meeting is the last.
-    met: HashMap<Device, People>,
-    total: usize,
-    meetings: u64,
-    swept: Option<Instant>,
+pub fn seal_song(keys: &Keys, place: Place, song: Option<&Song>) -> Option<Vec<u8>> {
+    let text = serde_json::to_string(song?).expect("Brano non serializzabile");
+    Some(keys.seal(place, &text))
 }
 
-fn random() -> String {
+pub fn open_song(
+    keys: &Keys,
+    version: i32,
+    place: Place,
+    sealed: Option<Vec<u8>>,
+) -> Result<Option<Song>> {
+    let Some(sealed) = sealed else {
+        return Ok(None);
+    };
+    let text = keys.open(version, place, &sealed)?;
+    let song = serde_json::from_str(&text).map_err(|e| sqlx::Error::Decode(e.into()))?;
+    Ok(Some(song))
+}
+
+fn random() -> Vec<u8> {
     let mut bytes = [0; 16];
     getrandom::fill(&mut bytes).expect("Nessuna fonte di numeri casuali");
-    crate::nearby::hex(&bytes)
+    bytes.into()
 }
 
-fn count(people: &People) -> usize {
-    people.values().map(Vec::len).sum()
+// The columns of the rows to write, as the database wants them.
+#[derive(Default)]
+struct Rows {
+    handles: Vec<Vec<u8>>,
+    people: Vec<i64>,
+    avatars: Vec<i16>,
+    songs: Vec<Option<Vec<u8>>>,
 }
 
-impl Contacts {
-    /// The people a viewer met, each with the latest meeting.
-    pub fn of(&self, viewer: &Device) -> impl Iterator<Item = (&Device, &Contact)> {
-        let people = self.met.get(viewer).into_iter().flatten();
-        people.filter_map(|(person, all)| Some((person, all.last()?)))
-    }
-
-    /// Somebody appears to the viewer, with a song if in the list and without one
-    /// if they wrote. From here on the viewer can block and report them.
-    pub fn meet(
-        &mut self,
-        viewer: Device,
-        person: Device,
-        (avatar, song): (u8, Option<Song>),
-        tied: Tied,
-        now: Instant,
-    ) -> String {
-        let all = self.met.entry(viewer).or_default().get_mut(&person);
-        if let Some(contact) = all.and_then(|all| all.last_mut())
-            && contact.current(tied(&viewer, &person), now)
-        {
-            contact.seen = now;
-            contact.avatar = avatar;
-            contact.song = song.or(contact.song.take());
-            return contact.handle.clone();
-        }
-        self.make_room(&viewer, tied);
-        self.meetings += 1;
-        self.total += 1;
-        let handle = random();
-        let contact = Contact {
-            handle: handle.clone(),
-            since: self.meetings,
-            avatar,
-            song,
-            seen: now,
-            retired: false,
-        };
-        let people = self.met.entry(viewer).or_default();
-        people.entry(person).or_default().push(contact);
-        handle
-    }
-
-    /// Only among the viewer's own: somebody else's handle is worth nothing. The
-    /// flag is false for a handle left from an earlier meeting.
-    pub fn find(
-        &self,
-        viewer: &Device,
-        handle: &str,
-        tied: Tied,
-        now: Instant,
-    ) -> Option<(Device, bool, &Contact)> {
-        self.met.get(viewer)?.iter().find_map(|(person, all)| {
-            let index = all.iter().position(|contact| contact.handle == handle)?;
-            let tied = index + 1 == all.len() && tied(viewer, person);
-            let contact = &all[index];
-            let current = index + 1 == all.len() && contact.current(tied, now);
-            contact
-                .kept(tied, now)
-                .then_some((*person, current, contact))
-        })
-    }
-
-    /// The next meeting with this person gets a new handle.
-    pub fn retire(&mut self, viewer: &Device, person: &Device) {
-        let people = self.met.get_mut(viewer);
-        if let Some(contact) = people.and_then(|p| p.get_mut(person)?.last_mut()) {
-            contact.retired = true;
-        }
-    }
-
-    pub fn sweep(&mut self, tied: Tied, now: Instant) {
-        if self
-            .swept
-            .is_some_and(|last| now.duration_since(last) < SWEEP)
-        {
-            return;
-        }
-        self.swept = Some(now);
-        for viewer in self.met.keys().copied().collect::<Vec<_>>() {
-            self.keep(&viewer, tied, |contact| contact.kept(false, now));
-        }
-    }
-
-    // The latest meeting with somebody tied to the viewer stays in any case.
-    fn keep(&mut self, viewer: &Device, tied: Tied, wanted: impl Fn(&Contact) -> bool) {
-        let Some(people) = self.met.get_mut(viewer) else {
-            return;
-        };
-        people.retain(|person, all| {
-            let last = all.last().map(|contact| contact.since);
-            let tied = tied(viewer, person);
-            let before = all.len();
-            all.retain(|c| wanted(c) || (tied && Some(c.since) == last));
-            self.total -= before - all.len();
-            !all.is_empty()
-        });
-        if people.is_empty() {
-            self.met.remove(viewer);
-        }
-    }
-
-    fn make_room(&mut self, viewer: &Device, tied: Tied) {
-        let mine = self.met.get(viewer).map_or(0, count);
-        let (viewers, limit) = if mine >= PER_VIEWER {
-            (vec![*viewer], PER_VIEWER)
-        } else if self.total >= TOTAL {
-            (self.met.keys().copied().collect(), TOTAL)
-        } else {
-            return;
-        };
-        let mut ages: Vec<_> = viewers
-            .iter()
-            .filter_map(|viewer| self.met.get(viewer))
-            .flat_map(|people| people.iter())
-            .flat_map(|(_, all)| all.iter().map(|c| (c.seen, c.since)))
-            .collect();
-        let (_, oldest, _) = ages.select_nth_unstable(limit / 100);
-        let oldest = *oldest;
-        for viewer in viewers {
-            self.keep(&viewer, tied, |c| (c.seen, c.since) > oldest);
-        }
+impl Rows {
+    fn push(&mut self, keys: &Keys, viewer: i64, handle: &[u8], seen: &Appearance) {
+        let place = Place::MetSong(viewer, handle);
+        self.songs.push(seal_song(keys, place, seen.song.as_ref()));
+        self.handles.push(handle.into());
+        self.people.push(seen.person);
+        self.avatars.push(seen.avatar.into());
     }
 }
 
-impl Contact {
-    fn current(&self, tied: bool, now: Instant) -> bool {
-        !self.retired && (tied || now.duration_since(self.seen) < APART)
-    }
+type Known = (
+    i64,
+    Vec<u8>,
+    i16,
+    Option<Vec<u8>>,
+    i32,
+    OffsetDateTime,
+    bool,
+);
 
-    fn kept(&self, tied: bool, now: Instant) -> bool {
-        tied || now.duration_since(self.seen) < RETENTION
+/// From here on the viewer can block and report these people. Returns their handles in
+/// the same order. The profile of the viewer must be locked, and the others must exist.
+pub async fn meet(
+    db: &mut PgConnection,
+    keys: &Keys,
+    viewer: i64,
+    seen: Vec<Appearance>,
+    now: Now,
+) -> Result<Vec<String>> {
+    let people: Vec<_> = seen.iter().map(|s| s.person).collect();
+    let known: Vec<Known> = sqlx::query_as(concat!(
+        "SELECT c.person, c.handle, c.avatar, c.song, c.key, c.seen_at, ",
+        tied!(),
+        " FROM contacts c WHERE c.viewer = $1 AND c.person = ANY($2) AND c.current"
+    ))
+    .bind(viewer)
+    .bind(people)
+    .fetch_all(&mut *db)
+    .await?;
+    let mut known: HashMap<_, _> = known.into_iter().map(|row| (row.0, row)).collect();
+    let mut handles = Vec::new();
+    let (mut again, mut new) = (Rows::default(), Rows::default());
+    for mut seen in seen {
+        let handle = match known.remove(&seen.person) {
+            Some((_, handle, avatar, song, key, last, tied)) if tied || now.time - last < APART => {
+                let place = Place::MetSong(viewer, &handle);
+                let song = open_song(keys, key, place, song)?;
+                let changed =
+                    i16::from(seen.avatar) != avatar || seen.song.is_some() && seen.song != song;
+                seen.song = seen.song.or(song);
+                if changed || now.time - last >= SEEN {
+                    again.push(keys, viewer, &handle, &seen);
+                }
+                handle
+            }
+            _ => {
+                let handle = random();
+                new.push(keys, viewer, &handle, &seen);
+                handle
+            }
+        };
+        handles.push(hex(&handle));
     }
+    if !again.people.is_empty() {
+        sqlx::query(
+            "UPDATE contacts c SET avatar = n.avatar, song = n.song, key = $5, seen_at = $6
+             FROM unnest($2::bytea[], $3::smallint[], $4::bytea[]) n (handle, avatar, song)
+             WHERE c.viewer = $1 AND c.handle = n.handle",
+        )
+        .bind(viewer)
+        .bind(again.handles)
+        .bind(again.avatars)
+        .bind(again.songs)
+        .bind(keys.latest())
+        .bind(now.time)
+        .execute(&mut *db)
+        .await?;
+    }
+    if !new.people.is_empty() {
+        make_room(db, viewer, new.people.len() as i64).await?;
+        retire(db, viewer, &new.people).await?;
+        sqlx::query(
+            "INSERT INTO contacts (viewer, handle, person, avatar, song, key, seen_at)
+             SELECT $1, n.handle, n.person, n.avatar, n.song, $6, $7
+             FROM unnest($2::bytea[], $3::bigint[], $4::smallint[], $5::bytea[])
+                 n (handle, person, avatar, song)",
+        )
+        .bind(viewer)
+        .bind(new.handles)
+        .bind(new.people)
+        .bind(new.avatars)
+        .bind(new.songs)
+        .bind(keys.latest())
+        .bind(now.time)
+        .execute(db)
+        .await?;
+    }
+    Ok(handles)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::blocks::tests::block;
-
-    #[test]
-    fn room_is_made_by_forgetting_the_oldest_meetings() {
-        let start = Instant::now();
-        let (viewer, other) = (block(0).person, block(1).person);
-        let friend = block(5).person;
-        let tied = |_: &Device, person: &Device| *person == friend;
-        let mut contacts = Contacts::default();
-        let meet = |contacts: &mut Contacts, viewer, n: usize| {
-            let now = start + Duration::from_secs(n as u64);
-            contacts.meet(viewer, block(n).person, (0, None), &tied, now)
-        };
-        let now = start + Duration::from_secs(PER_VIEWER as u64);
-        let kept = meet(&mut contacts, other, 2);
-        let handles: Vec<_> = (2..PER_VIEWER + 3)
-            .map(|n| meet(&mut contacts, viewer, n))
-            .collect();
-        assert!(count(&contacts.met[&viewer]) <= PER_VIEWER);
-        let known = |handle: &str| contacts.find(&viewer, handle, &tied, now).is_some();
-        // The very oldest are gone, not the one with a chat nor the recent ones.
-        assert!(!known(&handles[0]) && known(&handles[3]) && known(&handles[100]));
-        assert!(known(handles.last().unwrap()));
-        assert!(contacts.find(&other, &kept, &tied, now).is_some());
+/// Only among the viewer's own: somebody else's handle is worth nothing.
+pub async fn find(
+    db: &mut PgConnection,
+    keys: &Keys,
+    viewer: i64,
+    handle: &[u8],
+    now: Now,
+) -> Result<Option<Contact>> {
+    type Row = (i64, bool, OffsetDateTime, i16, Option<Vec<u8>>, i32, bool);
+    let row: Option<Row> = sqlx::query_as(concat!(
+        "SELECT c.person, c.current, c.seen_at, c.avatar, c.song, c.key, ",
+        tied!(),
+        " FROM contacts c WHERE c.viewer = $1 AND c.handle = $2"
+    ))
+    .bind(viewer)
+    .bind(handle)
+    .fetch_optional(db)
+    .await?;
+    let Some((person, last, seen_at, avatar, song, key, tied)) = row else {
+        return Ok(None);
+    };
+    let apart = now.time - seen_at;
+    let tied = last && tied;
+    if !tied && apart >= RETENTION {
+        return Ok(None);
     }
+    Ok(Some(Contact {
+        person,
+        current: tied || last && apart < APART,
+        avatar: avatar as u8,
+        song: open_song(keys, key, Place::MetSong(viewer, handle), song)?,
+    }))
+}
 
-    #[test]
-    fn everybody_together_has_a_limit_too() {
-        let now = Instant::now();
-        let mut contacts = Contacts::default();
-        for n in 0..TOTAL + 1500 {
-            let viewer = block(1_000_000 + n / 1000).person;
-            contacts.meet(viewer, block(n).person, (0, None), &|_, _| false, now);
-        }
-        let total: usize = contacts.met.values().map(count).sum();
-        assert_eq!(total, contacts.total);
-        assert!(total <= TOTAL && total > TOTAL * 9 / 10);
-    }
+/// The next meeting with these people gets a new handle.
+pub async fn retire(db: &mut PgConnection, viewer: i64, people: &[i64]) -> Result<()> {
+    sqlx::query(
+        "UPDATE contacts SET current = false WHERE viewer = $1 AND person = ANY($2) AND current",
+    )
+    .bind(viewer)
+    .bind(people)
+    .execute(db)
+    .await?;
+    Ok(())
+}
 
-    #[test]
-    fn sweeping_frees_the_memory() {
-        let now = Instant::now();
-        let mut contacts = Contacts::default();
-        contacts.meet([1; 32], [2; 32], (0, None), &|_, _| false, now);
-        contacts.sweep(&|_, _| true, now + RETENTION);
-        assert_eq!(contacts.met.len(), 1);
-        contacts.sweep(&|_, _| false, now + RETENTION + SWEEP);
-        assert!(contacts.met.is_empty());
+async fn make_room(db: &mut PgConnection, viewer: i64, new: i64) -> Result<()> {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM contacts WHERE viewer = $1")
+        .bind(viewer)
+        .fetch_one(&mut *db)
+        .await?;
+    if count + new <= PER_VIEWER {
+        return Ok(());
     }
+    // The current meeting with somebody tied to the viewer stays in any case.
+    sqlx::query(concat!(
+        "DELETE FROM contacts WHERE viewer = $1 AND handle IN (
+            SELECT handle FROM contacts c WHERE viewer = $1 AND NOT (current AND ",
+        tied!(),
+        ") ORDER BY seen_at, met LIMIT $2)"
+    ))
+    .bind(viewer)
+    .bind(count + new - PER_VIEWER + SPARE)
+    .execute(db)
+    .await?;
+    Ok(())
 }
