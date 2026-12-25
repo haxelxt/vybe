@@ -7,7 +7,7 @@ use sqlx::{AssertSqlSafe, Connection, PgConnection, Row};
 use std::{io::ErrorKind, path::Path};
 
 /// Every encrypted column: table, how a row is spelled in its labels, columns.
-const SEALED: [(&str, &str, &[&str]); 5] = [
+const SEALED: [(&str, &str, &[&str]); 6] = [
     ("profiles", "id::text", &["name"]),
     (
         "contacts",
@@ -20,7 +20,8 @@ const SEALED: [(&str, &str, &[&str]); 5] = [
         "owner || '/' || encode(handle, 'hex')",
         &["name", "song"],
     ),
-    ("reports", "id::text", &["name", "text"]),
+    ("reports", "id::text", &["name", "text", "messages"]),
+    ("closed", "viewer || '/' || chat", &["name", "messages"]),
 ];
 const BATCH: usize = 500;
 

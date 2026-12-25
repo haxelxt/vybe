@@ -3,6 +3,7 @@ use crate::{
     app::App,
     blocks::{self, Blocked},
     chats::{self, Chat},
+    closed::{self, Closed},
     contacts::{self, Appearance},
     database::Result,
     grid::{Cell, Trail},
@@ -97,6 +98,8 @@ pub struct Around {
     /// Only those that are new to the phone or changed, with all their messages.
     pub chats: Vec<Chat>,
     pub blocked: Vec<Blocked>,
+    /// Conversations that are gone, whose people can still be reported.
+    pub closed: Vec<Closed>,
 }
 
 // Somebody in range, before the viewer gets a handle for them.
@@ -289,6 +292,7 @@ impl App {
             order: None,
             chats: chats::read(&mut tx, &self.keys, me.id, changed).await?,
             blocked: blocks::list(&mut tx, &self.keys, me.id).await?,
+            closed: closed::list(&mut tx, &self.keys, me.id, now).await?,
         };
         tx.commit().await?;
         around.version = match same {

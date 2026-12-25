@@ -1,6 +1,7 @@
 //! Who somebody is: the account, how they sign in and what they tell about themselves.
 use crate::{
     app::App,
+    closed,
     database::{Error, Result},
     now::Now,
     playback::valid,
@@ -198,7 +199,7 @@ impl App {
     }
 
     /// Leaves nothing but the blocks set by others and the exclusion, with the hash that
-    /// makes them hold.
+    /// makes them hold, and for a week what the others may need to report them.
     pub async fn delete(&self, key: &Hash) -> Result<()> {
         let _turn = self.turn(key).await;
         // The account, because blocks outlive a profile that expired.
@@ -219,6 +220,13 @@ impl App {
                 .bind(id)
                 .fetch_all(&mut *tx)
                 .await?;
+        let chats: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM chats WHERE low = $1 UNION ALL SELECT id FROM chats WHERE high = $1",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        closed::keep(&mut tx, &self.keys, &chats, Some(id), Now::new()).await?;
         erase(&mut tx, id).await?;
         forget(&mut tx, &[&[id][..], &blocked].concat()).await?;
         tx.commit().await?;
@@ -359,7 +367,8 @@ pub async fn drop_excluded(app: &App) -> Result<()> {
 const SILENT: &str = "SELECT id FROM profiles
     WHERE seen_at <= $1 - interval '12 months' ORDER BY seen_at LIMIT 100";
 
-/// Profiles without requests for a year, which leave their blocks behind.
+/// Profiles without requests for a year, which leave their blocks behind. Nothing is kept
+/// for a report: whatever they wrote is a year old.
 pub async fn expire(app: &App, now: Now) -> Result<()> {
     loop {
         let silent: Vec<i64> = sqlx::query_scalar(SILENT)

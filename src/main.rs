@@ -1,6 +1,7 @@
 mod app;
 mod blocks;
 mod chats;
+mod closed;
 mod contacts;
 mod database;
 mod grid;

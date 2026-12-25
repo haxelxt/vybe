@@ -1,17 +1,21 @@
 package lab.vybe;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.os.Build;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 
 /** Colours, type and artwork shared by every screen. */
@@ -130,6 +134,41 @@ final class Look {
         };
         view.setOrientation(LinearLayout.VERTICAL);
         return view;
+    }
+
+    /** Fills the screen with a way back, a heading and the column returned, to put a list in. */
+    static LinearLayout list(Activity screen, int title) {
+        ScrollView scroll = new ScrollView(screen);
+        scroll.setFitsSystemWindows(true);
+        scroll.setVerticalScrollBarEnabled(false);
+        LinearLayout page = page(screen, 20, 8, 20, 28);
+        ImageButton back = new ImageButton(screen);
+        back.setImageResource(R.drawable.back);
+        back.setContentDescription(screen.getString(R.string.back));
+        back.setBackground(pressable(screen, DARK, 26));
+        back.setOnClickListener(v -> screen.finish());
+        LinearLayout.LayoutParams corner = new LinearLayout.LayoutParams(dp(screen, 48), dp(screen, 48));
+        corner.leftMargin = -dp(screen, 12);
+        page.addView(back, corner);
+        TextView heading = text(screen, screen.getString(title), 32, WHITE, 750);
+        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        page.addView(heading, wide(screen, 12));
+        LinearLayout list = column(screen);
+        page.addView(list, wide(screen, 10));
+        scroll.addView(page);
+        screen.setContentView(scroll);
+        return list;
+    }
+
+    /** Somebody in a list: their avatar, the words about them and what can be done. */
+    static LinearLayout entry(Context context, int avatar, View words, Button action) {
+        LinearLayout row = row(context);
+        row.addView(avatar(context, avatar, PANEL), dp(context, 52), dp(context, 52));
+        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -2, 1);
+        middle.setMargins(dp(context, 14), 0, dp(context, 10), 0);
+        row.addView(words, middle);
+        row.addView(action);
+        return row;
     }
 
     static LinearLayout row(Context context) {

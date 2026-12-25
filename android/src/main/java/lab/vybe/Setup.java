@@ -147,6 +147,8 @@ public class Setup extends Activity {
             button(R.string.edit, false).setOnClickListener(v -> edit(true));
             button(R.string.blocked, false).setOnClickListener(
                     v -> startActivity(new Intent(this, Blocked.class)));
+            button(R.string.closed, false).setOnClickListener(
+                    v -> startActivity(new Intent(this, Closed.class)));
         } else {
             toggle = null;
             profile(enrolled);

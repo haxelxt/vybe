@@ -168,7 +168,10 @@ async function check(){
    const {data}=await a.nearby();
    assert.deepEqual([data.people,data.chats],[[],[]]);
    assert.deepEqual(data.blocked,[{person,avatar:c.avatar,name:c.name,song:songs[0]}]);
-   assert.deepEqual((await c.nearby()).data.blocked,[]);
+   const theirs=(await c.nearby()).data;
+   assert.deepEqual(theirs.blocked,[]);
+   // Chi è stato segnalato può a sua volta segnalare, chi l'ha già fatto non lo rivede.
+   assert.deepEqual([data.closed,theirs.closed],[[],[{person:other,avatar:a.avatar,name:a.name}]]);
    assert.equal((await c.act(other,'unblock')).status,404);
    assert.equal((await a.act(person,'unblock')).status,204);
    const after=(await a.nearby()).data;
@@ -184,6 +187,8 @@ async function check(){
    assert.doesNotMatch(run('segnalazioni'),/Perso/);
    const detail=run('segnalazioni','mostra',1);
    assert.match(detail,/Ultimo messaggio: "Perso"/);
+   // La conversazione intera, con chi ha scritto ogni messaggio.
+   assert.match(detail,/\(segnala\): "Ciao"\n.*\(segnalata\): "Eccomi"\n.*\(segnalata\): "Perso"\n(.*\(segnala\): "Una volta"\n){2}/);
    const id=detail.match(/Persona segnalata: (\d+)/)[1];
    assert.equal((await a.nearby()).data.people.length,1);
    assert.match(run('escludi',id),/esclusa/);
@@ -256,7 +261,16 @@ async function check(){
    assert.equal(await c.send(songs[2]),204);
    assert.equal((await c.leave()).status,204);
    assert.deepEqual(await titles(),[songs[0].title]);
-   assert.deepEqual((await a.nearby()).data.chats,[]);
+   const {data}=await a.nearby();
+   assert.deepEqual(data.chats,[]);
+   // La conversazione si può ancora segnalare, senza nessuno da bloccare.
+   const [gone]=data.closed;
+   assert.deepEqual([data.closed.length,gone.avatar,gone.name],[1,c.avatar,c.name]);
+   assert.equal((await a.act(gone.person,'block')).status,404);
+   assert.equal((await a.act(gone.person,'report',{reason:'harassment'})).status,204);
+   const after=(await a.nearby()).data;
+   assert.deepEqual([after.closed,after.blocked],[[],[]]);
+   assert.match(command(dir,env,'segnalazioni','mostra',3),/molestie[^]*"Nova"[^]*"Di nuovo"\n.*\(segnalata\): "Sono qui"/);
    const late={name:c.name,avatar:c.avatar,adult:true,sharing:true,song:songs[2]};
    assert.equal((await c.call('PUT','/api/me/playback',late)).status,404);
    assert.equal((await c.nearby(here)).status,404);

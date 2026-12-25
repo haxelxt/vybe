@@ -32,7 +32,7 @@
     <string name="account">Your profile is linked to this installation. Uninstalling or clearing app data removes your access, not your profile: it stays on the server for 12 months. To remove it, delete it here first.</string>
     <string name="delete">Delete profile</string>
     <string name="delete_title">Delete your profile?</string>
-    <string name="delete_info">Your nickname, notes, chats and the people you blocked are deleted from the server at once, and everything is removed from this phone. This cannot be undone. Blocks set by others and reports stay.</string>
+    <string name="delete_info">Your profile, notes, chats and the people you blocked are deleted from the server at once, and everything is removed from this phone. This cannot be undone. Blocks set by others stay until they lift them, and reports until 90 days after they are closed. For 7 days an encrypted copy of your nickname, your avatar and the last 20 messages of each conversation also stays: the other person never sees it, but can attach it to a report.</string>
     <string name="delete_failed">Profile not deleted: the server did not confirm. Check the connection and try again.</string>
     <string name="edit">Edit profile</string>
     <string name="invalid_name">Enter a nickname.</string>
@@ -83,7 +83,7 @@
     <string name="ignore">Ignore note</string>
     <string name="block">Block</string>
     <string name="block_title">Block this person?</string>
-    <string name="block_info">You will no longer see each other and the conversation will be deleted. You can unblock them from your profile.</string>
+    <string name="block_info">You will no longer see each other and the conversation will disappear for both. For 7 days an encrypted copy of the last 20 messages stays on the server, only to attach it to a report by either of you. You can unblock them from your profile.</string>
     <string name="block_full">Not blocked: you reached the limit of blocked people. Unblock someone from your profile and try again.</string>
     <string name="more">More options</string>
     <string name="report">Report</string>
@@ -93,8 +93,8 @@
     <string name="report_minor">Seems under 18</string>
     <string name="report_other">Something else</string>
     <string name="report_confirm">Report and block?</string>
-    <string name="report_info">Whoever runs the server receives the reason, their nickname and the last message they sent you. They are not told. You will no longer see each other and the conversation will be deleted.</string>
-    <string name="report_sent">Report sent. Person blocked.</string>
+    <string name="report_info">Whoever runs the server receives the reason, their nickname and the last 20 messages between you, yours included, plus the last one they sent you if it is older. They keep them while the report is open, then for 90 days. The person is not told. You will no longer see each other. If the conversation is still there it disappears for both, and an encrypted copy of the last 20 messages stays on the server for 7 days, only for a report by either of you.</string>
+    <string name="report_sent">Report sent. You will no longer see each other.</string>
     <string name="report_full">Report sent, but the person was not blocked: you reached the limit of blocked people. Unblock someone from your profile.</string>
     <string name="blocked">Blocked people</string>
     <string name="blocked_none">You have not blocked anyone.</string>
@@ -102,6 +102,9 @@
     <string name="unblock">Unblock</string>
     <string name="unblock_title">Unblock this person?</string>
     <string name="unblock_info">You can see each other again when you are nearby. The deleted conversation does not come back.</string>
+    <string name="closed">Closed conversations</string>
+    <string name="closed_info">Conversations that ended in the last 7 days. You can no longer read them, but you can still report the person.</string>
+    <string name="closed_none">No closed conversations to report.</string>
     <plurals name="listeners">
         <item quantity="one">One listener nearby</item>
         <item quantity="other">%d listeners nearby</item>

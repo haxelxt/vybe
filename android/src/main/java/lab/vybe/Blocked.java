@@ -2,13 +2,9 @@ package lab.vybe;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.os.Build;
 import android.os.Bundle;
 import android.widget.Button;
-import android.widget.ImageButton;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.List;
@@ -20,25 +16,7 @@ public class Blocked extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFitsSystemWindows(true);
-        scroll.setVerticalScrollBarEnabled(false);
-        LinearLayout page = Look.page(this, 20, 8, 20, 28);
-        ImageButton back = new ImageButton(this);
-        back.setImageResource(R.drawable.back);
-        back.setContentDescription(getString(R.string.back));
-        back.setBackground(Look.pressable(this, Look.DARK, 26));
-        back.setOnClickListener(v -> finish());
-        LinearLayout.LayoutParams corner = new LinearLayout.LayoutParams(dp(48), dp(48));
-        corner.leftMargin = -dp(12);
-        page.addView(back, corner);
-        TextView heading = Look.text(this, getString(R.string.blocked), 32, Look.WHITE, 750);
-        if (Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
-        page.addView(heading, Look.wide(this, 12));
-        list = Look.column(this);
-        page.addView(list, Look.wide(this, 10));
-        scroll.addView(page);
-        setContentView(scroll);
+        list = Look.list(this, R.string.blocked);
     }
 
     @Override protected void onResume() {
@@ -51,8 +29,6 @@ public class Blocked extends Activity {
         Around.stop();
         super.onPause();
     }
-
-    private int dp(int value) { return Look.dp(this, value); }
 
     private void render() {
         List<Object> next = List.of(Around.state(), Around.blocked());
@@ -72,8 +48,6 @@ public class Blocked extends Activity {
     private LinearLayout row(Around.Blocked person) {
         String name = person.name() != null ? person.name()
                 : getString(Look.AVATAR_NAMES[person.avatar()]);
-        LinearLayout row = Look.row(this);
-        row.addView(Look.avatar(this, person.avatar(), Look.PANEL), dp(52), dp(52));
         LinearLayout words = Look.column(this);
         words.addView(Look.text(this, name, 18, Look.WHITE, 650));
         // Without a nickname, the song they were playing tells them apart.
@@ -81,13 +55,9 @@ public class Blocked extends Activity {
             words.addView(Look.text(this, getString(R.string.blocked_song, person.title(), person.artist()),
                     15, Look.SOFT, 450), Look.wide(this, 1));
         }
-        LinearLayout.LayoutParams middle = new LinearLayout.LayoutParams(0, -2, 1);
-        middle.setMargins(dp(14), 0, dp(10), 0);
-        row.addView(words, middle);
         Button unblock = Look.button(this, R.string.unblock, false);
         unblock.setOnClickListener(v -> confirm(person.id()));
-        row.addView(unblock);
-        return row;
+        return Look.entry(this, person.avatar(), words, unblock);
     }
 
     private void confirm(String person) {

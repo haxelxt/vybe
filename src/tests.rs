@@ -15,7 +15,7 @@ use crate::{
     profile::{self, Hash, Profile},
     reports::{self, Reason},
     rotate::rotate,
-    seal::{Keys, hex},
+    seal::{Keys, Place, hex},
 };
 use axum::{
     Router,
@@ -129,7 +129,7 @@ async fn count(db: &PgPool, table: &'static str) -> i64 {
         .unwrap()
 }
 
-const TABLES: [&str; 9] = [
+const TABLES: [&str; 10] = [
     "keys",
     "accounts",
     "credentials",
@@ -139,6 +139,7 @@ const TABLES: [&str; 9] = [
     "messages",
     "blocks",
     "reports",
+    "closed",
 ];
 
 // Every row of every table, binary values in hexadecimal.
@@ -286,7 +287,7 @@ async fn unblocking_does_not_allow_a_second_note(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_report_blocks_and_quotes_only_the_reported(db: PgPool) {
+async fn a_report_blocks_and_tells_who_wrote_what(db: PgPool) {
     let now = Now::new();
     let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
     for (from, to, text) in [(A, B, "Ciao"), (B, A, "Offesa"), (A, B, "Privato")] {
@@ -306,11 +307,12 @@ async fn a_report_blocks_and_quotes_only_the_reported(db: PgPool) {
         "molestie".into(),
         format!("segnalata: {b_id} \"Echo\""),
         format!("da: persona {a_id}"),
-        "\"Offesa\"".into(),
+        format!("persona {a_id} (segnala): \"Privato\""),
+        "Ultimo messaggio: \"Offesa\"".into(),
     ] {
         assert!(open[0].contains(&part), "{open:?}");
     }
-    assert!(open.len() == 1 && !open[0].contains("Privato"));
+    assert_eq!(open.len(), 1);
     let around = look(&app, A, None, now).await;
     assert!(around.chats.is_empty() && around.people.is_empty());
     assert_eq!(around.blocked[0].name.as_deref(), Some("Echo"));
@@ -399,6 +401,339 @@ async fn quoted(app: &App) -> Vec<String> {
     let open = ok(reports::list(&mut db, &app.keys, None).await);
     let last = |r: &reports::Report| r.detail().rsplit(": ").next().unwrap().to_string();
     open.iter().map(last).collect()
+}
+
+// The number of the report, if it was a new one. Also when there is nobody to block.
+async fn accuse(app: &App, from: Hash, handle: &str, now: Now) -> Option<i64> {
+    let (number, done) = ok(app.report(&from, handle, Reason::Harassment, now).await);
+    assert_eq!(done, Ok(()));
+    number
+}
+
+// Everything whoever runs the server reads in the open reports.
+async fn details(app: &App) -> Vec<String> {
+    let mut db = app.db.acquire().await.unwrap();
+    let open = ok(reports::list(&mut db, &app.keys, None).await);
+    open.iter().map(|r| r.detail()).collect()
+}
+
+#[sqlx::test]
+async fn blocking_first_does_not_hide_a_threat(db: PgPool) {
+    let now = Now::new();
+    for answered in [false, true] {
+        wipe(&db).await;
+        let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+        assert_eq!(write(&app, A, B, "MINACCIA", now).await, 204);
+        if answered {
+            assert_eq!(write(&app, B, A, "Smettila", now).await, 204);
+        }
+        let a = who(&app, B, A).await;
+        ok(app.block(&A, &who(&app, A, B).await, now).await);
+        accuse(&app, B, &a, now).await;
+        let details = details(&app).await;
+        assert!(details[0].contains("MINACCIA"), "{details:?}");
+        assert_eq!(details[0].contains("Smettila"), answered, "{details:?}");
+    }
+}
+
+#[sqlx::test]
+async fn a_kind_message_does_not_replace_a_threat(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    for (from, to, text) in [
+        (A, B, "Ciao"),
+        (B, A, "Eccomi"),
+        (A, B, "MINACCIA"),
+        (A, B, "buona giornata"),
+    ] {
+        assert_eq!(write(&app, from, to, text, now).await, 204);
+    }
+    let a = who(&app, B, A).await;
+    accuse(&app, B, &a, now).await;
+    let details = details(&app).await;
+    assert!(details[0].contains("MINACCIA"), "{details:?}");
+    assert!(details[0].contains("buona giornata"), "{details:?}");
+}
+
+#[sqlx::test]
+async fn deleting_the_profile_does_not_escape_a_report(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "MINACCIA", now).await, 204);
+    let a = who(&app, B, A).await;
+    ok(app.delete(&A).await);
+    let answer = app.report(&B, &a, Reason::Harassment, now).await;
+    assert_eq!(code(answer), 204);
+    let details = details(&app).await;
+    assert!(details[0].contains("MINACCIA"), "{details:?}");
+    // Nobody is left to block.
+    assert_eq!(count(&db, "blocks").await, 0);
+}
+
+// Every way a conversation ends for B, whose copy must look the same in all of them.
+async fn ended(db: &PgPool, by_deletion: bool, answered: bool, now: Now) -> (App, String) {
+    wipe(db).await;
+    let app = crowd(db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "MINACCIA", now).await, 204);
+    if answered {
+        assert_eq!(write(&app, B, A, "Smettila", now).await, 204);
+    }
+    let a = who(&app, B, A).await;
+    match by_deletion {
+        true => ok(app.delete(&A).await),
+        false => ok(app.block(&A, &who(&app, A, B).await, now).await),
+    }
+    (app, a)
+}
+
+async fn closed(app: &App, key: Hash, now: Now) -> Value {
+    json!(look(app, key, None, now).await.closed)
+}
+
+#[sqlx::test]
+async fn a_closed_conversation_can_be_reported_for_a_week_without_saying_why(db: PgPool) {
+    let now = Now::new();
+    let week = now + days(7);
+    for answered in [false, true] {
+        for by_deletion in [false, true] {
+            let name = if answered { json!("Echo") } else { Value::Null };
+            let (app, a) = ended(&db, by_deletion, answered, now).await;
+            let around = json!(look(&app, B, None, now).await);
+            // Neither why, nor what it said.
+            let entry = json!([{"person":a,"avatar":1,"name":name}]);
+            assert_eq!(around["closed"], entry);
+            assert!(!around.to_string().contains("MINACCIA"), "{around}");
+            assert!(!around.to_string().contains("Smettila"), "{around}");
+            // Nobody but whom it concerns, and moderation only knows with a report.
+            assert_eq!(code(app.report(&C, &a, Reason::Spam, now).await), 404);
+            assert!(details(&app).await.is_empty());
+            let last = now + minutes(7 * 24 * 60 - 1);
+            ok(sweep(&app, last).await);
+            assert_eq!(closed(&app, B, last).await, entry);
+            assert!(accuse(&app, B, &a, last).await.is_some());
+            assert!(accuse(&app, B, &a, last).await.is_none());
+            let details = details(&app).await;
+            assert_eq!(details.len(), 1);
+            assert!(
+                details[0].contains("(segnalata): \"MINACCIA\""),
+                "{details:?}"
+            );
+            assert!(details[0].contains("\"Echo\""), "{details:?}");
+            // Reported: no longer in the list. Somebody who is gone is not blocked.
+            assert_eq!(closed(&app, B, last).await, json!([]));
+            let blocks = if by_deletion { 0 } else { 2 };
+            assert_eq!(count(&db, "blocks").await, blocks);
+            // After a week it is over, whether or not the cleanup came by.
+            let (app, a) = ended(&db, by_deletion, answered, now).await;
+            let late = week + minutes(1);
+            for swept in [false, true] {
+                if swept {
+                    ok(sweep(&app, late).await);
+                    assert_eq!(count(&db, "closed").await, 0);
+                }
+                assert_eq!(closed(&app, B, late).await, json!([]));
+                let answer = code(app.report(&B, &a, Reason::Spam, late).await);
+                assert_eq!(answer, if by_deletion { 404 } else { 204 });
+            }
+            assert!(!details_text(&app).await.contains("MINACCIA"));
+        }
+    }
+}
+
+async fn details_text(app: &App) -> String {
+    details(app).await.join("\n")
+}
+
+// Blocking, unblocking and a kind note must not leave only the kind note.
+#[sqlx::test]
+async fn starting_over_does_not_hide_what_came_before(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
+    assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
+    assert_eq!(write(&app, B, A, "Eccomi", now).await, 204);
+    assert_eq!(write(&app, A, B, "MINACCIA", now).await, 204);
+    for _ in 0..2 {
+        ok(app.block(&A, &b, now).await);
+        ok(app.unblock(&A, &b, now).await);
+    }
+    assert_eq!(write(&app, A, B, "buona giornata", now).await, 204);
+    ok(app.block(&A, &b, now).await);
+    // Closed twice, but they are the same person for whoever looks at the list.
+    assert_eq!(count(&db, "closed").await, 4);
+    let entry = json!([{"person":a,"avatar":1,"name":"Echo"}]);
+    assert_eq!(closed(&app, B, now).await, entry);
+    ok(app.unblock(&A, &b, now).await);
+    assert_eq!(write(&app, A, B, "scusa", now).await, 409);
+    assert_eq!(write(&app, B, A, "Basta", now).await, 204);
+    accuse(&app, B, &a, now).await;
+    let text = details_text(&app).await;
+    let (mine, theirs) = (id(&app, B).await, id(&app, A).await);
+    let said = [
+        (theirs, "segnalata", "Ciao"),
+        (mine, "segnala", "Eccomi"),
+        (theirs, "segnalata", "MINACCIA"),
+        (theirs, "segnalata", "buona giornata"),
+        (mine, "segnala", "Basta"),
+    ];
+    let said = said.map(|(who, role, text)| format!("\n  persona {who} ({role}): \"{text}\""));
+    assert!(
+        text.contains(&format!(":{}\nUltimo", said.concat())),
+        "{text}"
+    );
+    assert_eq!(quoted(&app).await, ["\"buona giornata\""]);
+}
+
+#[sqlx::test]
+async fn a_report_keeps_the_last_twenty_messages_of_both(db: PgPool) {
+    let now = Now::new();
+    for end in ["report", "block", "delete"] {
+        wipe(&db).await;
+        let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+        assert_eq!(write(&app, A, B, "Offesa", now).await, 204);
+        for n in 0..30 {
+            let (from, to) = if n % 2 == 0 { (B, A) } else { (A, B) };
+            assert_eq!(write(&app, from, to, &format!("n{n}."), now).await, 204);
+        }
+        let a = who(&app, B, A).await;
+        match end {
+            "block" => ok(app.block(&A, &who(&app, A, B).await, now).await),
+            "delete" => ok(app.delete(&A).await),
+            _ => {}
+        }
+        accuse(&app, B, &a, now).await;
+        let text = details_text(&app).await;
+        assert_eq!(text.matches("(segnala): ").count(), 10, "{text}");
+        assert_eq!(text.matches("(segnalata): ").count(), 10, "{text}");
+        assert!(text.contains("n10.") && !text.contains("n9."), "{text}");
+        assert!(text.find("n10.") < text.find("n29."), "{text}");
+    }
+    // Twenty answers do not push the offence out of a chat that is still there.
+    wipe(&db).await;
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, A, B, "Offesa", now).await, 204);
+    for _ in 0..25 {
+        assert_eq!(write(&app, B, A, "Basta", now).await, 204);
+    }
+    let a = who(&app, B, A).await;
+    accuse(&app, B, &a, now).await;
+    assert_eq!(quoted(&app).await, ["\"Offesa\""]);
+}
+
+// Two IDs of the same person: neither the list nor what happens to it may link them.
+#[sqlx::test]
+async fn closed_conversations_do_not_link_two_ids(db: PgPool) {
+    let now = Now::new();
+    let app = App::test(db.clone()).await;
+    let two = update("Two", "B");
+    let mut later = now;
+    let mut ids = Vec::new();
+    for text in ["Prima", "Seconda"] {
+        let b = meeting(&app, &two, later).await;
+        assert_eq!(write(&app, B, A, text, later).await, 204);
+        let a = who(&app, B, A).await;
+        ok(app.block(&B, &a, later).await);
+        ok(app.unblock(&B, &a, later).await);
+        // The note still without an answer would keep the ID.
+        sqlx::query("DELETE FROM chats").execute(&db).await.unwrap();
+        ids.insert(0, b);
+        later = later + minutes(61);
+    }
+    let people = |list: Value| -> Vec<Value> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|c| c["person"].clone()).collect()
+    };
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(people(closed(&app, A, later).await), ids);
+    accuse(&app, A, &ids[0], later).await;
+    assert_eq!(people(closed(&app, A, later).await), ids[1..]);
+    // Moderation reads both.
+    let text = details_text(&app).await;
+    assert!(text.contains("Prima") && text.contains("Seconda"), "{text}");
+}
+
+#[sqlx::test]
+async fn copies_go_with_the_profile_and_count_towards_the_daily_limit(db: PgPool) {
+    let now = Now::new();
+    let songs = [("One", "A"); 24];
+    let app = crowd(&db, &songs, now).await;
+    look(&app, A, None, now).await;
+    for n in 2..=24 {
+        assert_eq!(write(&app, [n; 32], A, "Offesa", now).await, 204);
+        ok(app.delete(&[n; 32]).await);
+    }
+    let list = closed(&app, A, now).await;
+    let list = list.as_array().unwrap();
+    assert_eq!((list.len(), count(&db, "profiles").await), (23, 1));
+    let mut made = 0;
+    for entry in list {
+        let handle = entry["person"].as_str().unwrap();
+        made += i64::from(accuse(&app, A, handle, now).await.is_some());
+    }
+    // The list does not tell which ones were beyond the limit.
+    assert_eq!(
+        (made, closed(&app, A, now).await),
+        (reports::PER_DAY, json!([]))
+    );
+    assert_eq!(count(&db, "closed").await, 23);
+    ok(app.delete(&A).await);
+    assert_eq!(count(&db, "closed").await, 0);
+    assert_eq!(count(&db, "accounts").await, 0);
+    assert_eq!(count(&db, "reports").await, reports::PER_DAY);
+}
+
+// Whoever wants to leave must always be able to.
+#[sqlx::test]
+async fn a_damaged_message_does_not_prevent_blocking_or_leaving(db: PgPool) {
+    let now = Now::new();
+    for by_deletion in [false, true] {
+        wipe(&db).await;
+        let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+        let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
+        assert_eq!(write(&app, A, B, "MINACCIA", now).await, 204);
+        assert_eq!(write(&app, B, A, "Rovinato", now).await, 204);
+        sqlx::query("UPDATE messages SET text = '\\x00' WHERE number = 2")
+            .execute(&db)
+            .await
+            .unwrap();
+        match by_deletion {
+            true => ok(app.delete(&A).await),
+            false => ok(app.block(&A, &b, now).await),
+        }
+        accuse(&app, B, &a, now).await;
+        assert_eq!(quoted(&app).await, ["\"MINACCIA\""]);
+    }
+}
+
+// As saved before there were conversations: only the last message.
+async fn old_report(app: &App, person: i64, text: &str) -> i64 {
+    let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('reports', 'id'))")
+        .fetch_one(&app.db)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO reports (id, reporter, person, reason, created_at, name, text, key)
+         VALUES ($1, 0, $2, 'spam', now(), $3, $4, $5)",
+    )
+    .bind(id)
+    .bind(person)
+    .bind(app.keys.seal(Place::ReportedName(id), "Vecchio"))
+    .bind(app.keys.seal(Place::ReportedText(id), text))
+    .bind(app.keys.latest())
+    .execute(&app.db)
+    .await
+    .unwrap();
+    id
+}
+
+#[sqlx::test]
+async fn reports_from_before_are_still_readable(db: PgPool) {
+    let app = App::test(db).await;
+    old_report(&app, 7, "Offesa").await;
+    let text = details_text(&app).await;
+    let end =
+        "Persona segnalata: 7 \"Vecchio\"\nSegnalata da: persona 0\nUltimo messaggio: \"Offesa\"";
+    assert!(text.ends_with(end), "{text}");
 }
 
 #[sqlx::test]
@@ -507,7 +842,7 @@ async fn a_report_shows_the_others_on_the_same_person(db: PgPool) {
         day(3)
     );
     let third = format!(
-        "3  |  {}  |  sembra minorenne  |  aperta  |  nessun messaggio",
+        "3  |  {}  |  sembra minorenne  |  aperta  |  \"Offesa\\n\\u{{1b}}[2J\"",
         day(1)
     );
     assert_eq!(others(4).await, format!("{title}\n{third}\n{first}"));
@@ -1067,7 +1402,7 @@ async fn a_restart_keeps_what_matters_and_forgets_the_present(db: PgPool) {
 }
 
 #[sqlx::test]
-async fn deleting_a_profile_leaves_no_trace(db: PgPool) {
+async fn deleting_a_profile_leaves_only_what_a_report_may_need(db: PgPool) {
     let now = Now::new();
     let app = crowd(&db, &[("One", "A"), ("Two", "B"), ("Three", "C")], now).await;
     assert_eq!(write(&app, A, B, "Ciao", now).await, 204);
@@ -1096,6 +1431,8 @@ async fn deleting_a_profile_leaves_no_trace(db: PgPool) {
         ("chats", 0),
         ("messages", 0),
         ("blocks", 0),
+        // For B, who had a chat with A.
+        ("closed", 1),
     ] {
         assert_eq!(count(&db, table).await, rows, "{table}");
     }
@@ -1109,6 +1446,8 @@ async fn deleting_a_profile_leaves_no_trace(db: PgPool) {
     }
     assert_eq!(count(&db, "profiles").await, 2);
     assert_eq!(app.table.lock().unwrap().listeners.len(), 2);
+    ok(sweep(&app, now + days(8)).await);
+    assert_eq!(count(&db, "closed").await, 0);
     // Registering again starts from nothing.
     join(&app, A, &update("One", "A"), now).await;
     assert_ne!(id(&app, A).await, gone);
@@ -1392,7 +1731,7 @@ async fn a_copy_of_the_database_tells_no_names_songs_or_messages(db: PgPool) {
     check(&app).await;
 }
 
-// At least two rows for every encrypted column.
+// At least two rows for every encrypted column. The reports from before have a text only.
 async fn full(db: &PgPool, now: Now) -> App {
     let app = App::test(db.clone()).await;
     for (n, song) in (1..=6).zip(["One", "Two", "Three", "Four", "Five", "Six"]) {
@@ -1412,6 +1751,9 @@ async fn full(db: &PgPool, now: Now) -> App {
             ok(app.report(&A, &handle, Reason::Spam, now).await).1,
             Ok(())
         );
+    }
+    for text in ["Prima", "Seconda"] {
+        old_report(&app, 0, text).await;
     }
     app
 }
@@ -1437,12 +1779,20 @@ async fn altered_and_moved_values_are_refused(db: PgPool) {
     let app = full(&db, now).await;
     let (me, other) = (id(&app, A).await, id(&app, B).await);
     let b = who(&app, A, B).await;
+    let four = [4; 32];
+    let a = who(&app, four, A).await;
+    let row = format!("viewer = {}", id(&app, four).await);
     let read = async |table: &str| match table {
         "reports" => {
             let mut one = db.acquire().await.unwrap();
             code(reports::list(&mut one, &app.keys, None).await)
         }
         "contacts" => code(app.report(&A, &b, Reason::Spam, now).await),
+        // The list reads the names, a report the messages.
+        "closed" => match code(app.around(&four, None, None, now).await) {
+            200..=299 => code(app.report(&four, &a, Reason::Spam, now).await),
+            failed => failed,
+        },
         _ => code(app.around(&A, None, None, now).await),
     };
     let mut checked = 0;
@@ -1481,6 +1831,13 @@ async fn altered_and_moved_values_are_refused(db: PgPool) {
             "text",
             "id = (SELECT min(id) FROM reports)".into(),
         ),
+        (
+            "reports",
+            "messages",
+            "id = (SELECT min(id) FROM reports)".into(),
+        ),
+        ("closed", "name", row.clone()),
+        ("closed", "messages", row),
     ] {
         let run = async |query: String, value: Option<&Vec<u8>>| {
             let mut run = sqlx::query_scalar::<_, Vec<u8>>(sqlx::AssertSqlSafe(query));
@@ -1507,7 +1864,9 @@ async fn altered_and_moved_values_are_refused(db: PgPool) {
             "name" if table == "blocks" => Some("song"),
             "song" if table == "blocks" => Some("name"),
             "name" if table == "reports" => Some("text"),
-            "text" if table == "reports" => Some("name"),
+            "text" | "messages" if table == "reports" => Some("name"),
+            "name" if table == "closed" => Some("messages"),
+            "messages" if table == "closed" => Some("name"),
             _ => None,
         } {
             values.extend(run(format!("SELECT {near} FROM {table} WHERE {row}"), None).await);
@@ -1533,7 +1892,7 @@ async fn altered_and_moved_values_are_refused(db: PgPool) {
     .await
     .unwrap();
     assert_eq!(
-        sealed, 7,
+        sealed, 10,
         "a new encrypted column is missing above and in rotate.rs"
     );
 }
@@ -1566,7 +1925,9 @@ async fn replacing_the_key_loses_nothing(db: PgPool) {
         rotate(&mut one, &path).await.unwrap();
         let keys = Keys::read(&path).unwrap();
         assert_eq!(keys.versions().collect::<Vec<_>>(), [version]);
-        for table in ["profiles", "contacts", "messages", "blocks", "reports"] {
+        for table in [
+            "profiles", "contacts", "messages", "blocks", "reports", "closed",
+        ] {
             let query = format!("SELECT count(*) FROM {table} WHERE key <> {version}");
             let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(query))
                 .fetch_one(&db)
@@ -1711,6 +2072,9 @@ async fn searches_use_indexes_with_ten_thousand_profiles(db: PgPool) {
          FROM accounts, generate_series(1, 3) n",
         "INSERT INTO reports (reporter, person, reason, created_at, closed_at, name, key)
          SELECT id, id + 1, 'spam', now(), now() - (id % 80) * interval '1 day', '', 1 FROM accounts",
+        "INSERT INTO closed (viewer, chat, handle, person, closed_at, open, avatar, name, messages, key)
+         SELECT id, 9000000 + id, int8send(id), id + 1, now() - (id % 160) * interval '1 hour',
+             true, 0, '', '', 1 FROM accounts",
     ] {
         sqlx::query(statement).execute(&setup).await.unwrap();
     }

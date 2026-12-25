@@ -1,0 +1,2 @@
+# sqlx salva l’hash di ogni migrazione nel database: con un altro fine riga il server non parte.
+migrations/*.sql text eol=lf

@@ -32,7 +32,7 @@
     <string name="account">Il profilo è legato a questa installazione. Se disinstalli VYBE o cancelli i dati dell’app perdi l’accesso, ma il profilo resta sul server per 12 mesi. Per eliminarlo, cancellalo prima da qui.</string>
     <string name="delete">Cancella profilo</string>
     <string name="delete_title">Cancellare il profilo?</string>
-    <string name="delete_info">Pseudonimo, note, chat e persone che hai bloccato vengono eliminati subito dal server, e tutto viene rimosso da questo telefono. Non si può annullare. Restano i blocchi messi da altri e le segnalazioni.</string>
+    <string name="delete_info">Profilo, note, chat e persone che hai bloccato vengono eliminati subito dal server, e tutto viene rimosso da questo telefono. Non si può annullare. Restano i blocchi messi da altri, finché non li tolgono, e le segnalazioni, fino a 90 giorni dopo la chiusura. Per 7 giorni resta anche una copia cifrata di pseudonimo, avatar e ultimi 20 messaggi di ogni conversazione: l’altra persona non la vede, ma può allegarla a una segnalazione.</string>
     <string name="delete_failed">Profilo non cancellato: il server non ha confermato. Controlla il collegamento e riprova.</string>
     <string name="edit">Modifica profilo</string>
     <string name="invalid_name">Inserisci uno pseudonimo.</string>
@@ -83,7 +83,7 @@
     <string name="ignore">Ignora la nota</string>
     <string name="block">Blocca</string>
     <string name="block_title">Bloccare questa persona?</string>
-    <string name="block_info">Non vi vedrete più e la conversazione verrà cancellata. Puoi sbloccarla dal tuo profilo.</string>
+    <string name="block_info">Non vi vedrete più e la conversazione sparirà per entrambi. Per 7 giorni una copia cifrata degli ultimi 20 messaggi resta sul server, solo per allegarla a una segnalazione di uno dei due. Puoi sbloccare la persona dal tuo profilo.</string>
     <string name="block_full">Blocco non riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo e riprova.</string>
     <string name="more">Altre opzioni</string>
     <string name="report">Segnala</string>
@@ -93,8 +93,8 @@
     <string name="report_minor">Sembra minorenne</string>
     <string name="report_other">Altro</string>
     <string name="report_confirm">Segnalare e bloccare?</string>
-    <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e l’ultimo messaggio che ti ha scritto. La persona non viene avvisata. Non vi vedrete più e la conversazione verrà cancellata.</string>
-    <string name="report_sent">Segnalazione inviata. Persona bloccata.</string>
+    <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e gli ultimi 20 messaggi tra voi, compresi i tuoi, più l’ultimo che ti ha scritto se è precedente. Li conserva finché la segnalazione è aperta, poi per 90 giorni. La persona non viene avvisata. Non vi vedrete più. Se la conversazione c’è ancora sparisce per entrambi, e una copia cifrata degli ultimi 20 messaggi resta sul server per 7 giorni, solo per una segnalazione di uno dei due.</string>
+    <string name="report_sent">Segnalazione inviata. Non vi vedrete più.</string>
     <string name="report_full">Segnalazione inviata, ma il blocco non è riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo.</string>
     <string name="blocked">Persone bloccate</string>
     <string name="blocked_none">Non hai bloccato nessuno.</string>
@@ -102,6 +102,9 @@
     <string name="unblock">Sblocca</string>
     <string name="unblock_title">Sbloccare questa persona?</string>
     <string name="unblock_info">Potrete vedervi di nuovo quando siete vicini. La conversazione cancellata non torna.</string>
+    <string name="closed">Conversazioni chiuse</string>
+    <string name="closed_info">Conversazioni finite negli ultimi 7 giorni. Non puoi più leggerle, ma puoi ancora segnalare la persona.</string>
+    <string name="closed_none">Nessuna conversazione chiusa da segnalare.</string>
     <plurals name="listeners">
         <item quantity="one">Una persona in ascolto nelle vicinanze</item>
         <item quantity="many">%d persone in ascolto nelle vicinanze</item>

@@ -213,15 +213,16 @@ stateDiagram-v2
 
 - **Nota.** Una sola per persona, di 280 caratteri al massimo, finché non risponde. Chi la riceve può rispondere, ignorarla o bloccare. Chi l'ha scritta non viene avvisato se è ignorata.
 - **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
-- **Blocco.** Nasconde le due persone l'una all'altra e cancella la conversazione. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono o chi è bloccato cancella il suo. Il limite è di 200 blocchi a persona: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
+- **Blocco.** Nasconde le due persone l'una all'altra e chiude la conversazione, che sparisce per entrambe. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono o chi è bloccato cancella il suo. Il limite è di 200 blocchi a persona: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
 - **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. Chi è stato bloccato in due incontri con ID diversi compare due volte e va sbloccato due volte: unire le voci rivelerebbe che è la stessa persona. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
-- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server la salva, cifrata, con motivo, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio; nel terminale compare solo il numero. Non esclude nessuno da sola: decide chi gestisce il server, con i comandi in [Moderazione](#moderazione).
-- **Segnalazioni ripetute.** Finché ne resta una aperta della stessa persona contro la stessa persona, il server ne aggiunge un'altra solo se il motivo non è ancora tra quelle aperte o se c'è un messaggio non ancora allegato; quelle già salvate non cambiano. Ognuno può farne al massimo 20 nuove in 24 ore, contando anche quelle chiuse: oltre, la persona viene solo bloccata, e motivo e ultimo messaggio vanno persi. L'app riceve sempre la stessa risposta. Chi cancella il profilo e si registra di nuovo riparte da zero: per impedirlo servono i limiti alle iscrizioni.
+- **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server la salva, cifrata, con motivo, ID interni delle due persone, pseudonimo della persona segnalata e gli ultimi 20 messaggi tra le due, con chi li ha scritti; nella chat ancora aperta anche l'ultimo della persona segnalata, se è più vecchio. Nel terminale compare solo il numero. Non esclude nessuno da sola: decide chi gestisce il server, con i comandi in [Moderazione](#moderazione).
+- **Segnalazioni ripetute.** Finché ne resta una aperta della stessa persona contro la stessa persona, il server ne aggiunge un'altra solo se il motivo non è ancora tra quelle aperte o se c'è un messaggio non ancora allegato; quelle già salvate non cambiano. Ognuno può farne al massimo 20 nuove in 24 ore, contando anche quelle chiuse: oltre, la persona viene solo bloccata e la segnalazione va persa. L'app riceve sempre la stessa risposta. Chi cancella il profilo e si registra di nuovo riparte da zero: per impedirlo servono i limiti alle iscrizioni.
+- **Conversazioni chiuse.** Un blocco o la cancellazione di un profilo chiude la conversazione, ma per 7 giorni una copia cifrata degli ultimi 20 messaggi resta sul server: chi viene minacciato e subito bloccato può ancora segnalare. In **Profilo e app**, poi **Conversazioni chiuse**, ognuno dei due trova avatar, pseudonimo se la chat era aperta e **Segnala**, senza i messaggi e senza sapere perché la conversazione è finita. Segnalare allega anche i messaggi delle altre conversazioni chiuse con la stessa persona negli ultimi 7 giorni, così bloccare, sbloccare e ricominciare non li nasconde. Se il profilo non c'è più la segnalazione vale lo stesso, senza un blocco. Dopo la segnalazione la voce sparisce, anche oltre il limite delle 20.
 - **Cancellazione del profilo.** Da **Profilo e app**, in fondo. Vedi [Dati e cifratura](#cancellazione-del-profilo).
 
 ### Traffico e rete
 
-- **Solo le novità.** Ogni risposta di `/api/me/nearby` ha una versione, che l'app rimanda alla richiesta successiva. Il server invia solo le chat cambiate da allora, intere, e l'ordine di tutte: quelle che non ci sono più vanno tolte. Con 20 chat piene e nessuna novità la risposta passa da circa 125 KB a 126 byte.
+- **Solo le novità.** Ogni risposta di `/api/me/nearby` ha una versione, che l'app rimanda alla richiesta successiva. Il server invia solo le chat cambiate da allora, intere, e l'ordine di tutte: quelle che non ci sono più vanno tolte. Con 20 chat piene e nessuna novità la risposta passa da circa 125 KB a 138 byte.
 - **Risposte perse.** Il server tiene in memoria l'ultima versione confermata dal telefono e l'ultima inviata. Se una risposta si perde, l'app chiede di nuovo a partire da quella che ha. Se una delle due parti riparte, si torna a un invio completo.
 - **Tre file separate.** Brano e profilo, aggiornamenti, messaggi: ognuna in ordine, nessuna aspetta le altre. Blocchi e segnalazioni stanno nella fila dei messaggi.
 - **Niente doppioni.** Ogni messaggio ha un codice casuale. Se la risposta non arriva, il testo resta da inviare: riprovare usa lo stesso codice e il server non lo scrive due volte. Il codice vale finché il messaggio è tra gli ultimi 50 della chat.
@@ -275,6 +276,7 @@ Al limite di profili le nuove iscrizioni ricevono 503, quelli esistenti continua
 | Profilo, note e chat | Finché la persona non cancella il profilo, o 12 mesi senza richieste |
 | Incontri | 30 giorni dall'ultima comparsa, salvo nota, chat o blocco |
 | Blocchi | Finché chi li ha messi non li toglie o non cancella il proprio profilo |
+| Conversazioni chiuse da un blocco o da una cancellazione | Copia degli ultimi 20 messaggi per 7 giorni, solo per una segnalazione |
 | Segnalazioni | Finché sono aperte, poi 90 giorni dalla chiusura |
 | Esclusioni | Finché chi gestisce il server non riammette la persona, anche senza più un profilo |
 
@@ -284,11 +286,13 @@ La pulizia avviene ogni ora, separata dalle richieste.
 
 Elimina subito profilo, credenziale, incontri, note, chat, blocchi messi dalla persona e dati in memoria. Restano i blocchi messi da altri, con l'hash della credenziale che serve a farli valere, e le segnalazioni. Tolto l'ultimo blocco sparisce anche l'hash, a meno che la persona sia esclusa.
 
+Per 7 giorni resta anche, per ogni persona con cui c'era una conversazione, una copia cifrata di pseudonimo, avatar e ultimi 20 messaggi. Serve solo se quella persona fa una segnalazione. Un profilo eliminato dopo 12 mesi senza richieste non lascia copie.
+
 L'app cancella preferenze, notifiche e chiave solo dopo la conferma del server. Se la risposta si perde lo scopre al primo invio successivo, e completa la cancellazione. Un profilo nasce solo con `POST /api/me`: un brano inviato in ritardo riceve 404 e non lo ricrea.
 
 ### Chiave
 
-Messaggi, pseudonimi, testi delle segnalazioni e brani salvati in incontri e blocchi sono cifrati con XChaCha20-Poly1305, con un nonce casuale per ogni valore. Ogni valore è legato alla sua tabella, colonna e riga: modificato o spostato, viene rifiutato e la richiesta riceve 500. Cosa resta in chiaro è in [Privacy](docs/privacy.md#cifratura).
+Messaggi, comprese le copie delle conversazioni chiuse, pseudonimi, testi delle segnalazioni e brani salvati in incontri e blocchi sono cifrati con XChaCha20-Poly1305, con un nonce casuale per ogni valore. Ogni valore è legato alla sua tabella, colonna e riga: modificato o spostato, viene rifiutato e la richiesta riceve 500. Cosa resta in chiaro è in [Privacy](docs/privacy.md#cifratura).
 
 > **Senza la chiave i dati cifrati sono persi per sempre.** Conservane una copia, ma non insieme ai backup del database: chi ha entrambi legge tutto.
 
@@ -306,14 +310,14 @@ I comandi funzionano anche con il server acceso, da un altro terminale con le st
 
 ```powershell
 cargo run --locked -- segnalazioni           # quelle aperte, con il numero della persona. Prima "sembra minorenne"
-cargo run --locked -- segnalazioni mostra 3  # tutto, compreso l'ultimo messaggio, e le altre sulla stessa persona
+cargo run --locked -- segnalazioni mostra 3  # tutto, compresa la conversazione, e le altre sulla stessa persona
 cargo run --locked -- segnalazioni chiudi 3  # solo questa. Verrà eliminata dopo 90 giorni
 cargo run --locked -- escludi 12             # la persona 12
 cargo run --locked -- riammetti 12
 cargo run --locked -- esclusi
 ```
 
-`mostra` aggiunge in fondo le altre segnalazioni sulla stessa persona, di chiunque, aperte e chiuse: numero, data, motivo, stato e ultimo messaggio. Parte dalla più recente, si ferma a 20 e dice quante altre ce ne sono. `chiudi` elenca quelle sulla stessa persona ancora aperte, che vanno chiuse una per una. Chi cancella il profilo e si registra di nuovo di solito ha un altro numero: le segnalazioni di prima non compaiono tra le sue.
+`mostra` riporta gli ultimi 20 messaggi tra le due persone, con chi li ha scritti; le segnalazioni salvate prima di questa versione hanno solo l'ultimo della persona segnalata. Le copie delle conversazioni chiuse non compaiono in nessun comando finché nessuno le segnala. In fondo `mostra` aggiunge le altre segnalazioni sulla stessa persona, di chiunque, aperte e chiuse: numero, data, motivo, stato e ultimo messaggio. Parte dalla più recente, si ferma a 20 e dice quante altre ce ne sono. `chiudi` elenca quelle sulla stessa persona ancora aperte, che vanno chiuse una per una. Chi cancella il profilo e si registra di nuovo di solito ha un altro numero: le segnalazioni di prima non compaiono tra le sue.
 
 Chi è escluso sparisce dagli elenchi e dalle chat degli altri al loro aggiornamento successivo, e dalla memoria del server entro circa 2 secondi. Ogni sua richiesta riceve 403 con `EXCLUDED`, tranne la cancellazione del profilo. L'app lo spiega e smette di chiedere: ricontrolla solo quando si apre una schermata. Chat e blocchi non vengono eliminati, e tornano con la riammissione.
 
@@ -331,7 +335,7 @@ node tests/simula.mjs --prova  # prova automatica con esito
 
 La demo usa il server già avviato con `VYBE_DEMO=1`, oppure ne avvia uno sulla porta 4317 o su `VYBE_PORT`, con `DATABASE_URL` e `VYBE_KEY_FILE` come sopra. Sei telefoni finti cambiano brano e vanno in pausa: segui i cambiamenti nella pagina web. Cinque stanno entro 60 metri dalla posizione degli emulatori e rispondono alle note, il sesto è a 300 metri. Alla fine cancellano i loro profili.
 
-La prova automatica dura circa due minuti. Le basta `DATABASE_URL`: usa un server, un database e una chiave propri, che elimina alla fine. Verifica ordine, pausa, vicinanza, ritardo ai confini, spostamenti impossibili, ID opachi, note, risposta persa, invio ripetuto, segnalazione, sblocco, esclusione a server acceso, dati non validi, riavvio, cancellazione del profilo, limite di profili e pagina disattivata.
+La prova automatica dura circa due minuti. Le basta `DATABASE_URL`: usa un server, un database e una chiave propri, che elimina alla fine. Verifica ordine, pausa, vicinanza, ritardo ai confini, spostamenti impossibili, ID opachi, note, risposta persa, invio ripetuto, segnalazione, sblocco, esclusione a server acceso, dati non validi, riavvio, cancellazione del profilo, segnalazione di chi si è cancellato, limite di profili e pagina disattivata.
 
 I telefoni finti simulano solo le richieste HTTP: il codice dell'app Android non viene eseguito. Per quello serve l'emulatore.
 
@@ -405,17 +409,17 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 | `DELETE /api/me` | La stessa | Cancella il profilo |
 | `PUT /api/me/playback` | La stessa | Aggiorna profilo e brano del telefono |
 | `GET /api/me/playback` | La stessa | Rilegge i propri dati |
-| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni e persone bloccate. Con `"since"` uguale all'ultima `version` ricevuta, `chats` contiene solo le chat cambiate e `order` tutte quelle rimaste, o `null` se non è cambiato nulla. `limited` è `true` oltre il limite all'esplorazione |
+| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni, persone bloccate e, in `closed`, le conversazioni chiuse ancora da segnalare, senza messaggi. Con `"since"` uguale all'ultima `version` ricevuta, `chats` contiene solo le chat cambiate e `order` tutte quelle rimaste, o `null` se non è cambiato nulla. `limited` è `true` oltre il limite all'esplorazione |
 | `POST /api/people/{id}/note` | La stessa | Scrive una nota o un messaggio: `{"text":"Ciao","code":"…"}`. `code` sono 32 cifre esadecimali casuali, nuove per ogni messaggio e uguali se lo si ripete |
 | `POST /api/people/{id}/ignore` | La stessa | Ignora la nota ricevuta |
 | `POST /api/people/{id}/block` | La stessa | Blocca la persona. 507 se è stato raggiunto il limite di blocchi |
 | `POST /api/people/{id}/unblock` | La stessa | Toglie il proprio blocco |
-| `POST /api/people/{id}/report` | La stessa | Segnala e blocca: `{"reason":"spam"}`, oppure `harassment`, `minor`, `other`. Con 507 il blocco non è riuscito, la segnalazione vale lo stesso. La risposta non dice se ne è stata creata una nuova |
+| `POST /api/people/{id}/report` | La stessa | Segnala e blocca: `{"reason":"spam"}`, oppure `harassment`, `minor`, `other`. Con 507 il blocco non è riuscito, la segnalazione vale lo stesso. Per 7 giorni dalla chiusura di una conversazione funziona anche se la persona ha cancellato il profilo, senza bloccare nessuno. La risposta non dice se ne è stata creata una nuova |
 | `GET /api/live` | Nessuna | Solo con `VYBE_DEMO=1`. Elenca titolo, artista e avatar degli ascolti attivi, dal più recente |
 
 Senza un profilo registrato ogni altra richiesta con credenziale riceve 404. Chi è escluso riceve 403 con `EXCLUDED`, tranne che per `DELETE /api/me`. Con il database non disponibile riceve 503.
 
-`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby`. Dopo un'ora senza comparire vale solo per `block`, `unblock` e `report`, fino a 30 giorni dall'ultima comparsa: le risposte sono identiche che la persona sia vicina, lontana o in pausa, e il blocco mostra avatar e brano di allora. Il server ricorda fino a 2.000 incontri per telefono; oltre elimina i più vecchi. Con un ID inesistente, scaduto, ricevuto da un altro telefono o di chi ha cancellato il profilo, la risposta è 404.
+`{id}` è una stringa casuale di 32 cifre esadecimali, diversa per ogni coppia: due telefoni vedono la stessa persona con ID differenti. Arriva dal campo `person` di `/api/me/nearby`. Dopo un'ora senza comparire vale solo per `block`, `unblock` e `report`, fino a 30 giorni dall'ultima comparsa: le risposte sono identiche che la persona sia vicina, lontana o in pausa, e il blocco mostra avatar e brano di allora. Il server ricorda fino a 2.000 incontri per telefono; oltre elimina i più vecchi. Con un ID inesistente, scaduto, ricevuto da un altro telefono o di chi ha cancellato il profilo, la risposta è 404, tranne che per `report` nei 7 giorni dopo la chiusura di una conversazione.
 
 Esempio di corpo per il `PUT`. Senza un brano, `song` è `null`:
 

@@ -25,6 +25,9 @@ pub enum Place<'a> {
     BlockedSong(i64, &'a [u8]),
     ReportedName(i64),
     ReportedText(i64),
+    ReportedMessages(i64),
+    ClosedName(i64, i64),
+    ClosedMessages(i64, i64),
 }
 
 impl Place<'_> {
@@ -45,6 +48,11 @@ impl Place<'_> {
             }
             Place::ReportedName(id) => label("reports", "name", &id.to_string()),
             Place::ReportedText(id) => label("reports", "text", &id.to_string()),
+            Place::ReportedMessages(id) => label("reports", "messages", &id.to_string()),
+            Place::ClosedName(viewer, chat) => label("closed", "name", &format!("{viewer}/{chat}")),
+            Place::ClosedMessages(viewer, chat) => {
+                label("closed", "messages", &format!("{viewer}/{chat}"))
+            }
         }
     }
 }
@@ -229,6 +237,8 @@ mod tests {
             Place::Message(37, 0),
             Place::Name(3),
             Place::ReportedText(3),
+            Place::ReportedMessages(3),
+            Place::ClosedMessages(3, 7),
         ] {
             assert!(keys.open(1, other, &sealed).is_err(), "{}", other.label());
         }

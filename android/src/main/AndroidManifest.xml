@@ -17,6 +17,7 @@
             android:parentActivityName=".Nearby" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".Setup" android:exported="false" android:windowSoftInputMode="adjustResize"/>
         <activity android:name=".Blocked" android:exported="false"/>
+        <activity android:name=".Closed" android:exported="false"/>
         <service android:name=".Bridge" android:exported="false"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>

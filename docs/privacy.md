@@ -30,9 +30,10 @@ Nel database:
 
 - **Profilo:** pseudonimo, avatar, stato della condivisione e ora dell'ultimo uso, precisa a un'ora. Della credenziale resta solo l'hash SHA-256. Finché non lo cancelli, o fino a 12 mesi senza richieste dell'app.
 - **Incontri:** chi è comparso nel tuo elenco o ti ha scritto, con il suo ID, l'ora dell'ultima comparsa, l'avatar e l'ultimo brano che hai visto, senza luogo. Permette di bloccare o segnalare anche chi si è allontanato. 30 giorni dall'ultima comparsa, e più a lungo solo con una nota, una chat o un tuo blocco.
-- **Note e chat:** ultimi 50 messaggi per conversazione, senza orario. Spariscono con il blocco o con l'eliminazione di uno dei due profili. Se avevi scritto una nota rimasta senza risposta e poi blocchi la persona, il server ricorda che non puoi mandarne un'altra.
+- **Note e chat:** ultimi 50 messaggi per conversazione, senza orario. Con il blocco o con l'eliminazione di uno dei due profili spariscono per entrambi, salvo la copia qui sotto. Se avevi scritto una nota rimasta senza risposta e poi blocchi la persona, il server ricorda che non puoi mandarne un'altra.
+- **Conversazioni chiuse:** quando un blocco o la cancellazione di un profilo chiude una conversazione, resta per 7 giorni una copia cifrata degli ultimi 20 messaggi di entrambi, con pseudonimo e avatar dell'altra persona. Serve solo ad allegarla a una segnalazione di uno dei due. I messaggi non vengono più inviati a nessun telefono, nemmeno a chi li ha scritti: l'app mostra solo avatar, pseudonimo se la chat era aperta e **Segnala**, senza dire perché la conversazione è finita. I comandi di chi gestisce il server la mostrano solo dopo una segnalazione. La tua copia sparisce anche prima, se cancelli il profilo; quella dell'altra persona no. Un profilo eliminato dopo 12 mesi senza richieste non ne lascia.
 - **Blocchi:** le due persone, l'avatar, lo pseudonimo se la chat era aperta e l'ultimo brano che avevi visto, per riconoscere chi hai bloccato. Li vedi solo tu. Restano finché non li togli o non cancelli il profilo, anche se uno o entrambi i profili scadono. Fino ad allora resta anche l'hash delle due credenziali, che serve a farli valere.
-- **Segnalazioni:** motivo, data, ID interni delle due persone, pseudonimo della persona segnalata e il suo ultimo messaggio, con i numeri interni di chat e messaggio, che servono a riconoscere un messaggio già segnalato. Le legge chi gestisce il server; nel terminale del server compare solo che ne è arrivata una, con il suo numero. Restano finché sono aperte, poi 90 giorni dalla chiusura. La persona segnalata non viene avvisata. Una segnalazione ripetuta con lo stesso motivo e senza un messaggio nuovo, o oltre le 20 in 24 ore, blocca la persona ma non viene salvata. L'ID interno non viene mai inviato ai telefoni.
+- **Segnalazioni:** motivo, data, ID interni delle due persone, pseudonimo della persona segnalata e gli ultimi 20 messaggi tra le due, anche di chi segnala, con chi ha scritto ciascuno. Comprendono quelli delle conversazioni chiuse da meno di 7 giorni. Se la chat c'è ancora e l'ultimo messaggio della persona segnalata è più vecchio, viene salvato anche quello. Ci sono poi i numeri interni di chat e messaggio, che servono a riconoscere un messaggio già segnalato. Le legge chi gestisce il server; nel terminale del server compare solo che ne è arrivata una, con il suo numero. Restano finché sono aperte, poi 90 giorni dalla chiusura. La persona segnalata non viene avvisata. Si può segnalare anche chi ha cancellato il profilo, nei 7 giorni dopo la chiusura della conversazione. Una segnalazione ripetuta con lo stesso motivo e senza un messaggio nuovo, o oltre le 20 in 24 ore, blocca la persona ma non viene salvata. L'ID interno non viene mai inviato ai telefoni.
 
 - **Codice dei messaggi:** casuale, scelto dal telefono per ogni messaggio, serve a non scriverlo due volte. Sparisce con il messaggio.
 - **Esclusione:** se chi gestisce il server ti esclude, il tuo numero interno e l'hash della credenziale restano finché non ti riammette, anche dopo la cancellazione del profilo. Non resta altro, nemmeno il motivo o la data.
@@ -51,7 +52,7 @@ Sul telefono e nel browser:
 - **Notifiche:** contengono il testo della nota o del messaggio, e lo pseudonimo se la chat è aperta. Chi guarda lo schermo può leggerle: le impostazioni Android permettono di nascondere il contenuto a telefono bloccato.
 - **Browser:** solo la lingua scelta.
 
-La pulizia di ciò che è scaduto avviene ogni ora.
+La pulizia di ciò che è scaduto avviene ogni ora. Una copia scaduta non è più utilizzabile nemmeno prima della pulizia.
 
 ## Cancellare il profilo
 
@@ -61,13 +62,14 @@ Restano solo:
 
 - i blocchi che altri hanno messo su di te, con l'hash della tua credenziale, che serve a farli valere. L'hash sparisce quando l'ultimo viene tolto;
 - l'eventuale esclusione, con lo stesso hash;
-- le segnalazioni, fatte da te o su di te, con la durata indicata sopra.
+- le segnalazioni, fatte da te o su di te, con la durata indicata sopra;
+- per 7 giorni, a chi aveva una conversazione con te, una copia cifrata del tuo pseudonimo, del tuo avatar e degli ultimi 20 messaggi, utilizzabile solo per una segnalazione.
 
 Disinstallare l'app non cancella il profilo dal server: resta fino a 12 mesi. I backup fatti prima della cancellazione contengono ancora i dati, finché chi gestisce il server non li elimina.
 
 ## Cifratura
 
-Nel database sono cifrati messaggi, pseudonimi, testi delle segnalazioni e brani salvati in incontri e blocchi. Chi ottiene una copia del database senza la chiave non può leggerli, né modificarli o spostarli senza che il server se ne accorga.
+Nel database sono cifrati messaggi, comprese le copie delle conversazioni chiuse, pseudonimi, testi delle segnalazioni e brani salvati in incontri e blocchi. Chi ottiene una copia del database senza la chiave non può leggerli, né modificarli o spostarli senza che il server se ne accorga.
 
 **Non è cifratura end-to-end.** La chiave è sul server: chi lo gestisce può leggere tutto, comprese le chat.
 
@@ -77,6 +79,7 @@ Restano in chiaro, e una copia del database li mostra:
 - hash delle credenziali, da cui non si ricava la credenziale;
 - chi ha incontrato chi e quando, con gli ID casuali;
 - chi si è scritto con chi, quanti messaggi, chi ha scritto ciascuno e se una nota è stata ignorata;
+- quali conversazioni sono state chiuse, tra chi e quando, se la chat era aperta e se è stata segnalata;
 - chi ha bloccato chi, e chi è escluso;
 - motivo e date delle segnalazioni, le due persone coinvolte e i numeri interni di chat e messaggio;
 - la lunghezza dei testi cifrati.

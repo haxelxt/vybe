@@ -40,6 +40,9 @@ final class Around {
     /** Nickname and song are null when they were not visible at the time of the block. */
     record Blocked(String id, int avatar, String name, String title, String artist) {}
 
+    /** The nickname is null if the chat never opened. */
+    record Closed(String id, int avatar, String name) {}
+
     enum State { LOADING, READY, FAILED, EXCLUDED }
 
     static final int NOTE_LIMIT = 280;
@@ -61,6 +64,7 @@ final class Around {
     // Whether the next answer is news for Bridge too, which may be waiting to try again.
     private static boolean lost;
     private static List<Blocked> blocked = List.of();
+    private static List<Closed> closed = List.of();
     private static Context app;
     private static Runnable observer;
     private static boolean quiet;
@@ -83,6 +87,8 @@ final class Around {
     static List<Person> people() { return people; }
     static List<Chat> chats() { return chats; }
     static List<Blocked> blocked() { return blocked; }
+    /** Gone, but the person can still be reported. */
+    static List<Closed> closed() { return closed; }
 
     static Person person(String id) {
         for (Person person : people) if (person.id().equals(id)) return person;
@@ -187,6 +193,7 @@ final class Around {
         people = List.of();
         chats = List.of();
         blocked = List.of();
+        closed = List.of();
         version = null;
     }
 
@@ -287,10 +294,19 @@ final class Around {
                         song == null ? null : song.getString("title"),
                         song == null ? null : song.getString("artist")));
             }
+            List<Closed> nextClosed = new ArrayList<>();
+            // Missing from a server older than this app.
+            list = data.optJSONArray("closed");
+            for (int i = 0; list != null && i < list.length(); i++) {
+                JSONObject item = list.getJSONObject(i);
+                nextClosed.add(new Closed(item.getString("person"), item.getInt("avatar"),
+                        item.isNull("name") ? null : item.getString("name")));
+            }
             people = nextPeople;
             chats = nextChats;
             version = nextVersion;
             blocked = nextBlocked;
+            closed = nextClosed;
             visible = data.getBoolean("visible");
             limited = data.getBoolean("limited");
             state = State.READY;

@@ -43,8 +43,10 @@
 - [x] Limite di profili configurabile, 10000 al posto di 256, con avviso all'80%.
 - [x] Archivio delle segnalazioni, con comandi per leggerle e chiuderle. Ognuna mostra anche le altre sulla stessa persona.
 - [x] Segnalazioni senza doppioni, salvo un motivo o un messaggio nuovo, e al massimo 20 al giorno per persona. Nell'elenco prima quelle su possibili minorenni. Provato con 1000 richieste, 10 alla volta.
+- [x] Segnalazioni con gli ultimi 20 messaggi di entrambi. Se la chat si chiude per un blocco o una cancellazione, una copia cifrata resta 7 giorni e l'altra persona può ancora segnalare, da **Conversazioni chiuse**. Provato sul server e con la simulazione.
+- [ ] Prova della schermata **Conversazioni chiuse** nell'emulatore e su un telefono.
 - [x] Esclusione e riammissione di un profilo con il server acceso. Resta anche dopo la cancellazione del profilo.
-- [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 126 byte.
+- [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 138 byte.
 - [x] Messaggi che non aspettano il polling, in ordine e senza doppioni se si ripete l'invio.
 - [x] Tentativi sempre più radi quando il server non risponde.
 - [x] Indirizzo del server scelto quando si compila l'app.

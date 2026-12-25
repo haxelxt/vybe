@@ -1,7 +1,7 @@
 //! The first note between two people and, once answered, their chat.
 use crate::{
     app::App,
-    blocks,
+    blocks, closed,
     contacts::{self, Appearance, Contact},
     database::Result,
     now::Now,
@@ -73,11 +73,19 @@ async fn create(db: &mut PgConnection, a: i64, b: i64, waiting: Option<i64>) -> 
     .await?)
 }
 
-/// The conversation goes, a note of theirs still without an answer counts.
-pub async fn close(db: &mut PgConnection, me: i64, other: i64) -> Result<()> {
+/// The conversation goes, but for what a report may need. A note of theirs still without
+/// an answer counts.
+pub async fn close(
+    db: &mut PgConnection,
+    keys: &Keys,
+    me: i64,
+    other: i64,
+    now: Now,
+) -> Result<()> {
     let Some(bond) = between(db, me, other).await? else {
         return Ok(());
     };
+    closed::keep(db, keys, &[bond.id], None, now).await?;
     sqlx::query("DELETE FROM chats WHERE id = $1")
         .bind(bond.id)
         .execute(&mut *db)

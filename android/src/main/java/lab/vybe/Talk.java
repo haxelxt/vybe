@@ -21,15 +21,16 @@ import android.widget.Toast;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.IntConsumer;
 
 /** One person: their song, the first note and, once answered, the chat. */
 public class Talk extends Activity {
     static final String PERSON = "person";
-    // Same order as the labels in chooseReason.
+    // Same order as the labels in report.
     private static final String[] REASONS = {"harassment", "spam", "minor", "other"};
 
     // The block limit was reached. A report still went through.
-    private static final int FULL = 507;
+    static final int FULL = 507;
 
     private String id;
     private ScrollView scroll;
@@ -243,7 +244,9 @@ public class Talk extends Activity {
     private void menu(View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
         menu.getMenu().add(R.string.report).setOnMenuItemClickListener(item -> {
-            chooseReason();
+            report(this, id, code -> {
+                if (code != FULL) leave(code);
+            });
             return true;
         });
         menu.getMenu().add(R.string.block).setOnMenuItemClickListener(item -> {
@@ -253,21 +256,22 @@ public class Talk extends Activity {
         menu.show();
     }
 
-    private void chooseReason() {
-        String[] labels = {getString(R.string.report_harassment), getString(R.string.report_spam),
-                getString(R.string.report_minor), getString(R.string.report_other)};
-        new AlertDialog.Builder(this).setTitle(R.string.report_title)
-                .setItems(labels, (d, which) -> confirmReport(REASONS[which]))
+    /** Asks for the reason, then to confirm. Says it was sent, any other code is up to done. */
+    static void report(Activity screen, String person, IntConsumer done) {
+        String[] labels = {screen.getString(R.string.report_harassment), screen.getString(R.string.report_spam),
+                screen.getString(R.string.report_minor), screen.getString(R.string.report_other)};
+        new AlertDialog.Builder(screen).setTitle(R.string.report_title)
+                .setItems(labels, (d, which) -> confirmReport(screen, person, REASONS[which], done))
                 .setNegativeButton(R.string.cancel, null).show();
     }
 
-    private void confirmReport(String reason) {
-        new AlertDialog.Builder(this).setTitle(R.string.report_confirm).setMessage(R.string.report_info)
+    private static void confirmReport(Activity screen, String person, String reason, IntConsumer done) {
+        new AlertDialog.Builder(screen).setTitle(R.string.report_confirm).setMessage(R.string.report_info)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.report, (d, w) -> Around.report(id, reason, code -> {
-                    if (code == 204 || code == FULL) Toast.makeText(this, code == 204 ? R.string.report_sent
+                .setPositiveButton(R.string.report, (d, w) -> Around.report(person, reason, code -> {
+                    if (code == 204 || code == FULL) Toast.makeText(screen, code == 204 ? R.string.report_sent
                             : R.string.report_full, Toast.LENGTH_LONG).show();
-                    if (code != FULL) leave(code);
+                    done.accept(code);
                 })).show();
     }
 

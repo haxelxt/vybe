@@ -1,6 +1,7 @@
 //! Connections, failures and the periodic cleanup.
 use crate::{
     app::App,
+    closed,
     now::Now,
     profile,
     seal::{Broken, Keys, Place},
@@ -234,7 +235,7 @@ pub async fn sweep(app: &App, now: Now) -> Result<()> {
         > 0
     {}
     sqlx::query(REPORTS).bind(now.time).execute(&app.db).await?;
-    Ok(())
+    closed::sweep(&app.db, now).await
 }
 
 /// The commands run in another process and only touch the database: this is how those
