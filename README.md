@@ -306,12 +306,14 @@ I comandi funzionano anche con il server acceso, da un altro terminale con le st
 
 ```powershell
 cargo run --locked -- segnalazioni           # quelle aperte, con il numero della persona. Prima "sembra minorenne"
-cargo run --locked -- segnalazioni mostra 3  # tutto, compreso l'ultimo messaggio
-cargo run --locked -- segnalazioni chiudi 3  # verrà eliminata dopo 90 giorni
+cargo run --locked -- segnalazioni mostra 3  # tutto, compreso l'ultimo messaggio, e le altre sulla stessa persona
+cargo run --locked -- segnalazioni chiudi 3  # solo questa. Verrà eliminata dopo 90 giorni
 cargo run --locked -- escludi 12             # la persona 12
 cargo run --locked -- riammetti 12
 cargo run --locked -- esclusi
 ```
+
+`mostra` aggiunge in fondo le altre segnalazioni sulla stessa persona, di chiunque, aperte e chiuse: numero, data, motivo, stato e ultimo messaggio. Parte dalla più recente, si ferma a 20 e dice quante altre ce ne sono. `chiudi` elenca quelle sulla stessa persona ancora aperte, che vanno chiuse una per una. Chi cancella il profilo e si registra di nuovo di solito ha un altro numero: le segnalazioni di prima non compaiono tra le sue.
 
 Chi è escluso sparisce dagli elenchi e dalle chat degli altri al loro aggiornamento successivo, e dalla memoria del server entro circa 2 secondi. Ogni sua richiesta riceve 403 con `EXCLUDED`, tranne la cancellazione del profilo. L'app lo spiega e smette di chiedere: ricontrolla solo quando si apre una schermata. Chat e blocchi non vengono eliminati, e tornano con la riammissione.
 

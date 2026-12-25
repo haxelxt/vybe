@@ -96,7 +96,7 @@ public class Blocked extends Activity {
                 .setPositiveButton(R.string.unblock, (d, w) -> Around.unblock(person, code -> {
                     // 404: already lifted, or their profile no longer exists.
                     if (code != 204 && code != 404) {
-                        Toast.makeText(this, R.string.failed, Toast.LENGTH_LONG).show();
+                        Toast.makeText(this, R.string.try_again, Toast.LENGTH_LONG).show();
                     }
                 })).show();
     }

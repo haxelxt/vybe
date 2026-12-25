@@ -200,7 +200,14 @@ async function check(){
    assert.equal(await c.send(songs[0]),204);
    await c.nearby(north(90));
    assert.equal((await a.nearby()).data.people.length,1);
-   assert.match(run('segnalazioni','chiudi',1),/chiusa/);
+   assert.match(detail,/stessa persona: nessuna/);
+   const [{person:again}]=(await a.nearby()).data.people;
+   assert.equal((await a.act(again,'report',{reason:'minor'})).status,204);
+   assert.equal((await a.act(again,'unblock')).status,204);
+   assert.match(run('segnalazioni','mostra',2),/stessa persona:\n1  \|.*spam.*aperta  \|  "Perso"/);
+   assert.match(run('segnalazioni','chiudi',1),/1 chiusa.*\n.*restano aperte: 2 \(sembra minorenne\)/);
+   assert.match(run('segnalazioni'),/aperte: 1/);
+   assert.doesNotMatch(run('segnalazioni','chiudi',2),/restano/);
    assert.match(run('segnalazioni'),/aperte: 0/);
    assert.throws(()=>run('escludi',999999),/Nessuna persona/);
    // Un altro si esclude, si cancella e torna con la stessa credenziale.

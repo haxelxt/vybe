@@ -26,8 +26,8 @@ const USAGE: &str = "Uso: vybe                          avvia il server
      vybe chiave nuova             crea la chiave nel file VYBE_KEY_FILE
      vybe chiave sostituisci       cifra di nuovo tutto con una chiave nuova
      vybe segnalazioni             elenca quelle aperte
-     vybe segnalazioni mostra <n>  tutto quello che dice la segnalazione n
-     vybe segnalazioni chiudi <n>  chiude la segnalazione n
+     vybe segnalazioni mostra <n>  la segnalazione n e le altre sulla stessa persona
+     vybe segnalazioni chiudi <n>  chiude solo la segnalazione n
      vybe escludi <persona>        esclude la persona con quel numero
      vybe riammetti <persona>      annulla l'esclusione
      vybe esclusi                  elenca le persone escluse";
@@ -175,7 +175,10 @@ async fn moderate(arguments: &[&str]) -> Outcome<()> {
             let id = number(id)?;
             let found = reports::list(&mut db, &keys, Some(id)).await;
             let found = found.map_err(failed)?;
-            println!("{}", found.first().ok_or_else(|| missing(id))?.detail());
+            let report = found.first().ok_or_else(|| missing(id))?;
+            println!("{}\n", report.detail());
+            let others = reports::others(&mut db, &keys, report).await;
+            println!("{}", others.map_err(failed)?);
         }
         ["segnalazioni", "chiudi", id] => {
             let id = number(id)?;
@@ -184,6 +187,10 @@ async fn moderate(arguments: &[&str]) -> Outcome<()> {
                 return Err(format!("Nessuna segnalazione aperta con il numero {id}"));
             }
             println!("Segnalazione {id} chiusa: verrà eliminata tra 90 giorni");
+            let open = reports::still_open(&mut db, id).await;
+            if let Some(open) = open.map_err(failed)? {
+                println!("{open}");
+            }
         }
         [action @ ("escludi" | "riammetti"), id] => {
             let (id, exclude) = (number(id)?, *action == "escludi");

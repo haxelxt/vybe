@@ -18,6 +18,7 @@
     <string name="ready">Ready for your next song</string>
     <string name="sent">Shared with the server</string>
     <string name="failed">Sync failed. Check USB and the local server. Retrying automatically.</string>
+    <string name="try_again">That did not work. Check the connection and try again.</string>
     <string name="syncing">Syncing…</string>
     <string name="invalid">Confirm your age and enter a nickname.</string>
     <string name="missing">Select at least one music app.</string>

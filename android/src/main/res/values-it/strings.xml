@@ -18,6 +18,7 @@
     <string name="ready">In attesa del prossimo brano</string>
     <string name="sent">Brano inviato al server</string>
     <string name="failed">Sincronizzazione fallita. Controlla USB e server locale. Riprovo automaticamente.</string>
+    <string name="try_again">Operazione non riuscita. Controlla il collegamento e riprova.</string>
     <string name="syncing">Sincronizzazione…</string>
     <string name="invalid">Conferma la maggiore età e inserisci uno pseudonimo.</string>
     <string name="missing">Seleziona almeno un’app musicale.</string>

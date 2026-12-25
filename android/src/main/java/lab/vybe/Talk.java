@@ -283,7 +283,11 @@ public class Talk extends Activity {
     }
 
     private void explain(int code) {
-        Toast.makeText(this, code == 403 && Device.excluded() ? R.string.excluded : code == 404 ? R.string.gone : code == 409 ? R.string.note_waiting
-                : code == FULL ? R.string.block_full : R.string.failed, Toast.LENGTH_LONG).show();
+        Toast.makeText(this, problem(code, Device.excluded()), Toast.LENGTH_LONG).show();
+    }
+
+    static int problem(int code, boolean excluded) {
+        return code == 403 && excluded ? R.string.excluded : code == 404 ? R.string.gone : code == 409 ? R.string.note_waiting
+                : code == FULL ? R.string.block_full : R.string.try_again;
     }
 }

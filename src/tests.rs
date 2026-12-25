@@ -468,6 +468,69 @@ async fn open_reports_about_minors_come_first(db: PgPool) {
     assert!(lines[..2].iter().all(|l| l.contains("sembra minorenne")));
 }
 
+#[sqlx::test]
+async fn a_report_shows_the_others_on_the_same_person(db: PgPool) {
+    let now = Now::new();
+    let songs = [("One", "A"); 24];
+    let app = crowd(&db, &songs, now).await;
+    let mut one = db.acquire().await.unwrap();
+    let report = async |from: Hash, on: Hash, reason, now| {
+        let handle = who(&app, from, on).await;
+        ok(app.report(&from, &handle, reason, now).await).0.unwrap()
+    };
+    look(&app, A, None, now).await;
+    assert_eq!(write(&app, B, A, "Offesa\n\u{1b}[2J", now).await, 204);
+    assert_eq!(report(A, B, Reason::Spam, now).await, 1);
+    // Somebody else, who does not count.
+    assert_eq!(report(A, C, Reason::Other, now).await, 2);
+    let mut others = async |id| {
+        let found = ok(reports::list(&mut one, &app.keys, Some(id)).await);
+        ok(reports::others(&mut one, &app.keys, &found[0]).await)
+    };
+    let none = "Altre segnalazioni sulla stessa persona: nessuna";
+    assert_eq!(others(1).await, none);
+    assert_eq!(report(A, B, Reason::Minor, now + days(1)).await, 3);
+    assert_eq!(report(C, B, Reason::Other, now + days(2)).await, 4);
+    let mut two = db.acquire().await.unwrap();
+    // Closing one names those still open, and leaves them so.
+    assert!(ok(reports::close_report(&mut two, 1, now + days(3)).await));
+    assert_eq!(
+        ok(reports::still_open(&mut two, 1).await).unwrap(),
+        "Sulla stessa persona restano aperte: 3 (sembra minorenne), 4 (altro)"
+    );
+    assert_eq!(ok(reports::list(&mut two, &app.keys, None).await).len(), 3);
+    let day = |n| (now + days(n)).time.date();
+    let title = "Altre segnalazioni sulla stessa persona:";
+    let first = format!(
+        "1  |  {}  |  spam o truffa  |  chiusa il {}  |  \"Offesa\\n\\u{{1b}}[2J\"",
+        day(0),
+        day(3)
+    );
+    let third = format!(
+        "3  |  {}  |  sembra minorenne  |  aperta  |  nessun messaggio",
+        day(1)
+    );
+    assert_eq!(others(4).await, format!("{title}\n{third}\n{first}"));
+    assert_eq!(others(2).await, none);
+    // Exactly as many as are shown, then one more: the oldest is only counted.
+    for n in 4..=21 {
+        report([n; 32], B, Reason::Spam, now + days(2)).await;
+    }
+    let shown = others(4).await;
+    assert_eq!(shown.lines().count(), 1 + reports::OTHERS as usize);
+    assert!(shown.ends_with(&first), "{shown}");
+    let last = report([22; 32], B, Reason::Spam, now + days(2)).await;
+    let shown = others(4).await;
+    let lines: Vec<_> = shown.lines().collect();
+    assert_eq!(lines.len(), 2 + reports::OTHERS as usize);
+    assert!(lines[1].starts_with(&format!("{last}  |")), "{shown}");
+    assert_eq!(lines[20], third);
+    assert_eq!(lines[21], "Altre meno recenti, non mostrate: 1");
+    // The only one on somebody leaves nothing to say.
+    assert!(ok(reports::close_report(&mut two, 2, now).await));
+    assert_eq!(ok(reports::still_open(&mut two, 2).await), None);
+}
+
 // Without room for the block the conversation stays, and its last message with it.
 #[sqlx::test]
 async fn a_message_already_reported_is_not_new_even_if_it_is_still_there(db: PgPool) {

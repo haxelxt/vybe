@@ -16,6 +16,8 @@ use time::OffsetDateTime;
 
 // New reports by the same person in 24 hours. Beyond this they only block.
 pub const PER_DAY: i64 = 20;
+// Shown together with a report, among the others on the same person.
+pub const OTHERS: i64 = 20;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -240,58 +242,76 @@ impl Report {
         )
     }
 
-    pub fn detail(&self) -> String {
-        let state = match self.closed {
+    fn state(&self) -> String {
+        match self.closed {
             Some(at) => format!("chiusa il {}", at.date()),
             None => "aperta".into(),
-        };
-        let text = match &self.text {
-            // Quoted, or it could play tricks with the terminal.
-            Some(text) => format!("{text:?}"),
-            None => "nessuno".into(),
-        };
+        }
+    }
+
+    // Quoted, or it could play tricks with the terminal.
+    fn quote(&self) -> Option<String> {
+        self.text.as_ref().map(|text| format!("{text:?}"))
+    }
+
+    pub fn detail(&self) -> String {
         format!(
-            "Segnalazione {}, {state}
+            "Segnalazione {}, {}
 Data: {}
 Motivo: {}
 Persona segnalata: {} {:?}{}
 Segnalata da: persona {}
-Ultimo messaggio: {text}",
+Ultimo messaggio: {}",
             self.id,
+            self.state(),
             self.at.date(),
             label(&self.reason),
             self.person,
             self.name,
             if self.excluded { ", esclusa" } else { "" },
             self.reporter,
+            self.quote().unwrap_or("nessuno".into()),
+        )
+    }
+
+    // As one of the others on the same person, whose number and name are already there.
+    fn other(&self) -> String {
+        format!(
+            "{}  |  {}  |  {}  |  {}  |  {}",
+            self.id,
+            self.at.date(),
+            label(&self.reason),
+            self.state(),
+            self.quote().unwrap_or("nessun messaggio".into()),
         )
     }
 }
 
-/// The open ones, those about minors first, or a single one even if closed.
-pub async fn list(db: &mut PgConnection, keys: &Keys, only: Option<i64>) -> Result<Vec<Report>> {
-    type Row = (
-        i64,
-        OffsetDateTime,
-        Option<OffsetDateTime>,
-        String,
-        i64,
-        i64,
-        bool,
-        Vec<u8>,
-        Option<Vec<u8>>,
-        i32,
-    );
-    let rows: Vec<Row> = sqlx::query_as(
-        "SELECT r.id, created_at, closed_at, reason, person, reporter,
-             coalesce(a.excluded, false), name, text, key
-         FROM reports r LEFT JOIN accounts a ON a.id = r.person
-         WHERE r.id = $1 OR $1 IS NULL AND closed_at IS NULL
-         ORDER BY reason <> 'minor', r.id",
-    )
-    .bind(only)
-    .fetch_all(db)
-    .await?;
+type Row = (
+    i64,
+    OffsetDateTime,
+    Option<OffsetDateTime>,
+    String,
+    i64,
+    i64,
+    bool,
+    Vec<u8>,
+    Option<Vec<u8>>,
+    i32,
+);
+
+macro_rules! reports {
+    ($rest:literal) => {
+        concat!(
+            "SELECT r.id, created_at, closed_at, reason, person, reporter,
+                 coalesce(a.excluded, false), name, text, key
+             FROM reports r LEFT JOIN accounts a ON a.id = r.person ",
+            $rest
+        )
+    };
+}
+
+fn unseal(keys: &Keys, rows: Vec<Row>) -> Result<Vec<Report>> {
     rows.into_iter()
         .map(
             |(id, at, closed, reason, person, reporter, excluded, name, text, key)| {
@@ -311,6 +331,66 @@ pub async fn list(db: &mut PgConnection, keys: &Keys, only: Option<i64>) -> Resu
             },
         )
         .collect()
+}
+
+/// The open ones, those about minors first, or a single one even if closed.
+pub async fn list(db: &mut PgConnection, keys: &Keys, only: Option<i64>) -> Result<Vec<Report>> {
+    let rows = sqlx::query_as(reports!(
+        "WHERE r.id = $1 OR $1 IS NULL AND closed_at IS NULL
+         ORDER BY reason <> 'minor', r.id"
+    ))
+    .bind(only)
+    .fetch_all(db)
+    .await?;
+    unseal(keys, rows)
+}
+
+/// The other reports on the same person, by anybody, open or closed, the latest first.
+pub async fn others(db: &mut PgConnection, keys: &Keys, report: &Report) -> Result<String> {
+    let rows = sqlx::query_as(reports!(
+        "WHERE person = $1 AND r.id <> $2 ORDER BY created_at DESC, r.id DESC LIMIT $3"
+    ))
+    .bind(report.person)
+    .bind(report.id)
+    .bind(OTHERS)
+    .fetch_all(&mut *db)
+    .await?;
+    let shown = unseal(keys, rows)?;
+    if shown.is_empty() {
+        return Ok("Altre segnalazioni sulla stessa persona: nessuna".into());
+    }
+    let left: i64 = sqlx::query_scalar(
+        "SELECT greatest(count(*) - $3, 0) FROM reports WHERE person = $1 AND id <> $2",
+    )
+    .bind(report.person)
+    .bind(report.id)
+    .bind(OTHERS)
+    .fetch_one(db)
+    .await?;
+    let mut lines = vec!["Altre segnalazioni sulla stessa persona:".to_string()];
+    lines.extend(shown.iter().map(Report::other));
+    if left > 0 {
+        lines.push(format!("Altre meno recenti, non mostrate: {left}"));
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Which reports on the same person as this one are still open, those about minors first.
+pub async fn still_open(db: &mut PgConnection, id: i64) -> Result<Option<String>> {
+    let open: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT o.id, o.reason FROM reports r JOIN reports o ON o.person = r.person
+         WHERE r.id = $1 AND o.id <> r.id AND o.closed_at IS NULL
+         ORDER BY o.reason <> 'minor', o.id",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await?;
+    let open: Vec<_> = open
+        .iter()
+        .map(|(id, reason)| format!("{id} ({})", label(reason)))
+        .collect();
+    Ok((!open.is_empty())
+        .then(|| format!("Sulla stessa persona restano aperte: {}", open.join(", "))))
 }
 
 /// False without an open report by that number. It is deleted 90 days from now.
