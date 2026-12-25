@@ -2,7 +2,7 @@
 use crate::{
     app::App,
     blocks::{Block, Full, add},
-    chats::{Meeting, Quote, between, close, last_of},
+    chats::{Meeting, between, close},
     closed::{self, Line, Past, open_lines, seal_lines},
     contacts::{self, Contact, retire},
     database::Result,
@@ -67,7 +67,7 @@ async fn wanted(
     reporter: i64,
     person: i64,
     reason: Reason,
-    quote: Option<&Quote>,
+    quote: Option<&Line>,
     now: Now,
 ) -> Result<bool> {
     // Reason and message may already be in two different reports. Without open ones
@@ -97,7 +97,7 @@ async fn save(
     (reporter, person): (i64, i64),
     name: &str,
     reason: Reason,
-    (quote, lines): (Option<&Quote>, &[Line]),
+    (quote, lines): (Option<&Line>, &[Line]),
     now: Now,
 ) -> Result<i64> {
     let id: i64 = sqlx::query_scalar("SELECT nextval(pg_get_serial_sequence('reports', 'id'))")
@@ -261,23 +261,15 @@ impl App {
         let tx = &mut meeting.tx;
         // Read before the block deletes the conversation.
         let lines = closed::evidence(tx, &self.keys, me, person, now).await?;
-        // In a chat still there, even if it came before all those lines.
-        let quote = last_of(tx, &self.keys, person, me).await?.or_else(|| {
-            let line = lines.iter().rfind(|line| line.author == person)?;
-            Some(Quote {
-                chat: line.chat,
-                number: line.number,
-                text: line.text.clone(),
-            })
-        });
-        let id = match wanted(tx, me, person, reason, quote.as_ref(), now).await? {
+        let quote = lines.iter().rfind(|line| line.author == person);
+        let id = match wanted(tx, me, person, reason, quote, now).await? {
             true => {
                 let name = match (nickname(tx, &self.keys, person).await?, &past) {
                     (Some((name, _)), _) => name,
                     (None, Some(past)) => past.name.clone(),
                     (None, None) => return Err(StatusCode::NOT_FOUND.into()),
                 };
-                let said = (quote.as_ref(), &lines[..]);
+                let said = (quote, &lines[..]);
                 Some(save(tx, &self.keys, (me, person), &name, reason, said, now).await?)
             }
             false => None,

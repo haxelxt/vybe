@@ -1,16 +1,19 @@
 //! What is left for a week of a conversation that was closed. It only serves to be attached
 //! to a report: the messages never go to a phone, not even to those who wrote them.
 use crate::{
+    chats::between,
     database::{Error, Result},
     now::Now,
     seal::{Broken, Keys, Place, hex},
 };
 use serde::{Deserialize, Serialize};
 use sqlx::PgConnection;
-use std::collections::HashMap;
+use std::{cmp::Reverse, collections::HashMap};
 
-/// Messages that end up in a report.
+/// Messages of one conversation that end up in a report.
 pub const LINES: usize = 20;
+/// And of all of them together.
+pub const MOST: usize = 100;
 
 /// Past this the cleanup deletes it, and nothing finds it meanwhile.
 macro_rules! recent {
@@ -43,6 +46,38 @@ fn readable(text: std::result::Result<String, Broken>) -> Option<String> {
     text.map_err(Error::from)
         .inspect_err(|e| eprintln!("ERRORE  {e}"))
         .ok()
+}
+
+type Sealed = (i64, i64, i64, Vec<u8>, i32);
+
+// The last messages of these chats and the last of each author, the oldest first.
+async fn latest(db: &mut PgConnection, chats: &[i64]) -> Result<Vec<Sealed>> {
+    Ok(sqlx::query_as(
+        "SELECT m.chat, m.number, m.author, m.text, m.key
+         FROM unnest($1::bigint[]) t (id) CROSS JOIN LATERAL (
+             SELECT *, row_number() OVER (ORDER BY number DESC) AS back,
+                 row_number() OVER (PARTITION BY author ORDER BY number DESC) AS own
+             FROM messages WHERE chat = t.id) m
+         WHERE m.back <= $2 OR m.own = 1
+         ORDER BY m.chat, m.number",
+    )
+    .bind(chats)
+    .bind(LINES as i64)
+    .fetch_all(db)
+    .await?)
+}
+
+// The last messages of a conversation. If none is by this person, their last one takes the
+// place of the oldest: twenty answers must not hide what they answer to.
+fn end(lines: &[Line], person: i64) -> Vec<Line> {
+    let (before, last) = lines.split_at(lines.len().saturating_sub(LINES));
+    let mut last = last.to_vec();
+    if last.iter().all(|line| line.author != person)
+        && let Some(said) = before.iter().rfind(|line| line.author == person)
+    {
+        last[0] = said.clone();
+    }
+    last
 }
 
 // The columns of the rows to write, as the database wants them.
@@ -82,18 +117,8 @@ pub async fn keep(
     if sides.is_empty() {
         return Ok(());
     }
-    let texts: Vec<(i64, i64, i64, Vec<u8>, i32)> = sqlx::query_as(
-        "SELECT m.chat, m.number, m.author, m.text, m.key
-         FROM unnest($1::bigint[]) t (id) CROSS JOIN LATERAL (
-             SELECT * FROM messages WHERE chat = t.id ORDER BY number DESC LIMIT $2) m
-         ORDER BY m.chat, m.number",
-    )
-    .bind(chats)
-    .bind(LINES as i64)
-    .fetch_all(&mut *db)
-    .await?;
     let mut lines: HashMap<i64, Vec<Line>> = HashMap::new();
-    for (chat, number, author, text, key) in texts {
+    for (chat, number, author, text, key) in latest(db, chats).await? {
         if let Some(text) = readable(keys.open(key, Place::Message(chat, number), &text)) {
             lines.entry(chat).or_default().push(Line {
                 chat,
@@ -108,7 +133,8 @@ pub async fn keep(
         let name = readable(keys.open(key, Place::Name(person), &name)).unwrap_or_default();
         let lines = lines.get(&chat).map_or(&[][..], Vec::as_slice);
         let place = Place::ClosedMessages(viewer, chat);
-        rows.messages.push(seal_lines(keys, place, lines));
+        rows.messages
+            .push(seal_lines(keys, place, &end(lines, person)));
         rows.names
             .push(keys.seal(Place::ClosedName(viewer, chat), &name));
         rows.viewers.push(viewer);
@@ -220,7 +246,33 @@ pub async fn find(
     .transpose()
 }
 
-/// The last messages between the two, whatever was closed in between: blocking, unblocking
+// What to keep when there is too much. First all of the oldest conversation, then a message
+// by the reported person for each of the others, then the last ones of each in equal parts.
+// Whoever starts over many times cannot push out how it began, nor any conversation in
+// between until there are more than eighty.
+fn choose(conversations: Vec<Vec<Line>>, person: i64) -> Vec<Line> {
+    let mut ranked = Vec::new();
+    for (place, lines) in conversations.into_iter().enumerate() {
+        let said = lines.iter().rposition(|line| line.author == person);
+        let count = lines.len();
+        for (n, line) in lines.into_iter().enumerate() {
+            let rank = match place {
+                0 => (0, 0),
+                _ if said == Some(n) => (1, 0),
+                _ => (2, count - n),
+            };
+            // Between equals, the latest conversation.
+            ranked.push(((rank, Reverse(place)), line));
+        }
+    }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.truncate(MOST);
+    let mut lines: Vec<Line> = ranked.into_iter().map(|(_, line)| line).collect();
+    lines.sort_by_key(|line| (line.chat, line.number));
+    lines
+}
+
+/// What the two wrote to each other, whatever was closed in between: blocking, unblocking
 /// and starting again must not hide what came before. The oldest first.
 pub async fn evidence(
     db: &mut PgConnection,
@@ -239,32 +291,25 @@ pub async fn evidence(
     .bind(now.time)
     .fetch_all(&mut *db)
     .await?;
-    let mut lines = Vec::new();
+    let mut conversations = Vec::new();
     for (chat, messages, key) in copies {
         let place = Place::ClosedMessages(viewer, chat);
-        lines.extend(open_lines(keys, key, place, &messages)?);
+        conversations.push(open_lines(keys, key, place, &messages)?);
     }
     // A chat that is still there is newer than any that was closed.
-    let mut last: Vec<(i64, i64, i64, Vec<u8>, i32)> = sqlx::query_as(
-        "SELECT m.chat, m.number, m.author, m.text, m.key
-         FROM chats t JOIN messages m ON m.chat = t.id
-         WHERE t.low = $1 AND t.high = $2 ORDER BY m.number DESC LIMIT $3",
-    )
-    .bind(viewer.min(person))
-    .bind(viewer.max(person))
-    .bind(LINES as i64)
-    .fetch_all(db)
-    .await?;
-    last.reverse();
-    for (chat, number, author, text, key) in last {
-        lines.push(Line {
-            chat,
-            number,
-            author,
-            text: keys.open(key, Place::Message(chat, number), &text)?,
-        });
+    if let Some(bond) = between(db, viewer, person).await? {
+        let mut lines = Vec::new();
+        for (chat, number, author, text, key) in latest(db, &[bond.id]).await? {
+            lines.push(Line {
+                chat,
+                number,
+                author,
+                text: keys.open(key, Place::Message(chat, number), &text)?,
+            });
+        }
+        conversations.push(end(&lines, person));
     }
-    Ok(lines.split_off(lines.len().saturating_sub(LINES)))
+    Ok(choose(conversations, person))
 }
 
 /// Takes it off the list of the viewer. The messages stay: another reason may follow.

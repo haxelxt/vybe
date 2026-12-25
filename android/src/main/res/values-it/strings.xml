@@ -93,8 +93,8 @@
     <string name="report_minor">Sembra minorenne</string>
     <string name="report_other">Altro</string>
     <string name="report_confirm">Segnalare e bloccare?</string>
-    <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e gli ultimi 20 messaggi tra voi, compresi i tuoi, più l’ultimo che ti ha scritto se è precedente. Li conserva finché la segnalazione è aperta, poi per 90 giorni. La persona non viene avvisata. Non vi vedrete più. Se la conversazione c’è ancora sparisce per entrambi, e una copia cifrata degli ultimi 20 messaggi resta sul server per 7 giorni, solo per una segnalazione di uno dei due.</string>
-    <string name="report_sent">Segnalazione inviata. Non vi vedrete più.</string>
+    <string name="report_info">Chi gestisce il server riceve il motivo, il suo pseudonimo e gli ultimi 20 messaggi tra voi, compresi i tuoi, con almeno uno dei suoi. Si aggiungono le conversazioni tra voi chiuse negli ultimi 7 giorni, fino a 100 messaggi. Li conserva finché la segnalazione è aperta, poi per 90 giorni. La persona non viene avvisata. Se ha ancora un profilo, non vi vedrete più. Se la conversazione c’è ancora sparisce per entrambi, e una copia cifrata degli ultimi 20 messaggi resta sul server per 7 giorni, solo per una segnalazione di uno dei due.</string>
+    <string name="report_sent">Segnalazione inviata.</string>
     <string name="report_full">Segnalazione inviata, ma il blocco non è riuscito: hai raggiunto il limite di persone bloccate. Sbloccane una dal tuo profilo.</string>
     <string name="blocked">Persone bloccate</string>
     <string name="blocked_none">Non hai bloccato nessuno.</string>

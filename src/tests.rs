@@ -3,6 +3,7 @@
 use crate::{
     app::App,
     chats::{Chat, MESSAGES},
+    closed::{LINES, MOST},
     contacts::{self, Appearance, random},
     database::{self, Result, sweep},
     grid::Cell,
@@ -618,6 +619,59 @@ async fn a_report_keeps_the_last_twenty_messages_of_both(db: PgPool) {
     let a = who(&app, B, A).await;
     accuse(&app, B, &a, now).await;
     assert_eq!(quoted(&app).await, ["\"Offesa\""]);
+}
+
+// What each wrote in a report, without the last message quoted on its own.
+async fn said(app: &App) -> Vec<String> {
+    let text = details_text(app).await;
+    let lines = text.lines().filter(|line| line.starts_with("  persona "));
+    lines.map(String::from).collect()
+}
+
+// However many times the reported person blocks, unblocks and starts again, and however
+// much the other one answers.
+#[sqlx::test]
+async fn repeated_blocks_never_hide_the_first_threat(db: PgPool) {
+    let now = Now::new();
+    for (rounds, answers) in [(3, 24), (8, 24), (80, 1), (130, 1)] {
+        wipe(&db).await;
+        let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+        let (b, a) = (who(&app, A, B).await, who(&app, B, A).await);
+        for (from, to, text) in [
+            (A, B, "Ciao"),
+            (B, A, "Eccomi"),
+            (A, B, "MINACCIA"),
+            (A, B, "buona giornata"),
+        ] {
+            assert_eq!(write(&app, from, to, text, now).await, 204);
+        }
+        for n in 0..rounds {
+            ok(app.block(&A, &b, now).await);
+            ok(app.unblock(&A, &b, now).await);
+            assert_eq!(write(&app, A, B, &format!("giro {n}."), now).await, 204);
+            // At least one, or there could be no other note.
+            for _ in 0..answers {
+                assert_eq!(write(&app, B, A, "Basta", now).await, 204);
+            }
+        }
+        accuse(&app, B, &a, now).await;
+        let said = said(&app).await;
+        // The first conversation is whole and comes first.
+        for (line, text) in said
+            .iter()
+            .zip(["Ciao", "Eccomi", "MINACCIA", "buona giornata"])
+        {
+            assert!(line.contains(text), "{rounds}: {said:?}");
+        }
+        assert_eq!(said.len(), (4 + rounds * LINES.min(1 + answers)).min(MOST));
+        // The others have at least a message by the reported person, as far as there is room.
+        let first = rounds.saturating_sub(MOST - 4);
+        for n in first..rounds {
+            let line = format!("(segnalata): \"giro {n}.\"");
+            assert!(said.iter().any(|l| l.ends_with(&line)), "{line}: {said:?}");
+        }
+        assert_eq!(quoted(&app).await, [format!("\"giro {}.\"", rounds - 1)]);
+    }
 }
 
 // Two IDs of the same person: neither the list nor what happens to it may link them.

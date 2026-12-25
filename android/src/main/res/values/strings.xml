@@ -93,8 +93,8 @@
     <string name="report_minor">Seems under 18</string>
     <string name="report_other">Something else</string>
     <string name="report_confirm">Report and block?</string>
-    <string name="report_info">Whoever runs the server receives the reason, their nickname and the last 20 messages between you, yours included, plus the last one they sent you if it is older. They keep them while the report is open, then for 90 days. The person is not told. You will no longer see each other. If the conversation is still there it disappears for both, and an encrypted copy of the last 20 messages stays on the server for 7 days, only for a report by either of you.</string>
-    <string name="report_sent">Report sent. You will no longer see each other.</string>
+    <string name="report_info">Whoever runs the server receives the reason, their nickname and the last 20 messages between you, yours included, with at least one of theirs. Conversations between you closed in the last 7 days are added, up to 100 messages. They keep them while the report is open, then for 90 days. The person is not told. If they still have a profile, you will no longer see each other. If the conversation is still there it disappears for both, and an encrypted copy of the last 20 messages stays on the server for 7 days, only for a report by either of you.</string>
+    <string name="report_sent">Report sent.</string>
     <string name="report_full">Report sent, but the person was not blocked: you reached the limit of blocked people. Unblock someone from your profile.</string>
     <string name="blocked">Blocked people</string>
     <string name="blocked_none">You have not blocked anyone.</string>

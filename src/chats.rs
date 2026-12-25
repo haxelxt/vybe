@@ -177,37 +177,6 @@ async fn repeated(db: &mut PgConnection, chat: i64, author: i64, code: &[u8]) ->
     .await?)
 }
 
-/// A message, and where it was: no other one ever has the same chat and number.
-pub struct Quote {
-    pub chat: i64,
-    pub number: i64,
-    pub text: String,
-}
-
-/// The last thing this person wrote to the other.
-pub async fn last_of(
-    db: &mut PgConnection,
-    keys: &Keys,
-    author: i64,
-    other: i64,
-) -> Result<Option<Quote>> {
-    let row: Option<(i64, i64, Vec<u8>, i32)> = sqlx::query_as(
-        "SELECT m.chat, m.number, m.text, m.key
-         FROM chats t JOIN messages m ON m.chat = t.id
-         WHERE t.low = $1 AND t.high = $2 AND m.author = $3 ORDER BY m.number DESC LIMIT 1",
-    )
-    .bind(author.min(other))
-    .bind(author.max(other))
-    .bind(author)
-    .fetch_optional(db)
-    .await?;
-    row.map(|(chat, number, text, key)| {
-        let text = keys.open(key, Place::Message(chat, number), &text)?;
-        Ok(Quote { chat, number, text })
-    })
-    .transpose()
-}
-
 /// An action of somebody on a person they met, with both profiles locked until the end.
 pub struct Meeting {
     pub tx: Transaction<'static, Postgres>,
