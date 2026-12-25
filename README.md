@@ -478,4 +478,4 @@ cd android
 
 Con `--warning-mode all` Gradle segnala `Configuration.setVisible`: la chiamata è nel plugin Kotlin incluso in quello Android, non nei file di VYBE.
 
-La prova nell'emulatore si esegue solo in locale. Restano da verificare su un telefono reale le app musicali vere, la concessione del permesso dalle impostazioni, le notifiche a schermo spento, le limitazioni in background dei produttori e il consumo di batteria.
+La prova nell'emulatore si esegue solo in locale. Spotify, la concessione del permesso dalle impostazioni e le notifiche a schermo spento sono stati provati anche su un tablet Samsung con Android 14, collegato via USB. Restano da verificare su un telefono reale, senza cavo e in Wi-Fi, le altre app musicali, le notifiche a schermo spento, le limitazioni in background degli altri produttori e il consumo di batteria.

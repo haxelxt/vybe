@@ -10,7 +10,8 @@
 - [x] Modifica di pseudonimo e avatar dall'app.
 - [x] Scadenza dei brani, limite ai profili e pulizia di quelli inattivi.
 - [x] Prova nell'emulatore con un lettore finto.
-- [ ] Prova su un telefono reale: accesso alle notifiche, cambio brano, pausa, USB scollegato.
+- [x] Prova su un tablet vero (Samsung, Android 14) con Spotify: accesso alle notifiche dalle impostazioni, cambio brano, pausa, due ore a schermo spento, riavvio e collegamento interrotto.
+- [ ] Prova su un telefono vero, senza cavo e in Wi-Fi, con altre app musicali e altri produttori.
 
 ## 2 · Interazione tra persone
 
@@ -21,7 +22,8 @@
 - [x] Segnalazione e sblocco.
 - [x] Dati persistenti in PostgreSQL: profili, incontri, note, chat, blocchi e segnalazioni.
 - [x] Cancellazione del profilo dall'app, che un invio in ritardo non può annullare.
-- [ ] Prova su telefoni reali: precisione della posizione al chiuso e consumo.
+- [x] Prova tra un tablet vero e l'emulatore: nota, risposta, chat, notifiche a schermo spento, blocco, segnalazione, esclusione e cancellazione del profilo.
+- [ ] Prova tra due telefoni veri: precisione della posizione al chiuso e consumo.
 
 ## Prima di uscire da localhost
 
