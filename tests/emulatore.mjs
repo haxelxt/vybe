@@ -447,7 +447,14 @@ async function check(server,bridge){
    openApp();
    await tap(t.profile);
    await tap(t.pause);await shows(null);
+   shell('input','keyevent','BACK');
+   // Nel riquadro e in basso, dove un brano non servirebbe.
+   await until('pausa anche in basso',()=>nodes().filter(n=>n.text===t.paused).length===2);
+   assert.ok(!find(t.silent));
+   screenshot('pausa');
    await tap(t.resume);await shows(one);
+   await until('in basso torna il brano',()=>!!find(one.title)&&!find(t.paused));
+   await tap(t.profile);
   });
   await step('app musicale deselezionata',async()=>{
    await tap('Deezer');await shows(null);
@@ -493,6 +500,12 @@ async function check(server,bridge){
    await until('ancora esclusa',()=>bridge.seen.length>before&&!!find(t.excluded));
    await wait(10000);
    assert.ok(bridge.seen.length-before<=2,JSON.stringify(bridge.seen.slice(before)));
+   player(null,false);
+   openApp();
+   await until('esclusione anche in basso',()=>nodes().filter(n=>n.text===t.excluded).length===2);
+   assert.ok(!find(t.silent));
+   screenshot('escluso-in-basso');
+   player(null,true);
    assert.match(moderate('riammetti',1),/riammessa/);
    reopen();
    await shows(two,30);

@@ -388,12 +388,15 @@ public class Nearby extends Activity {
     // Always in sight: it is what the ranking compares against.
     private void drawMine() {
         Music.Song song = Bridge.current();
-        Object now = song == null ? "" : song;
+        // Playing a song would not help while paused or excluded.
+        int silent = Device.excluded() ? R.string.excluded
+                : !prefs.getBoolean("enabled", false) ? R.string.paused : R.string.silent;
+        Object now = song == null ? silent : song;
         if (now.equals(playing)) return;
         playing = now;
         mine.removeAllViews();
         if (song == null) {
-            TextView text = Look.text(this, getString(R.string.silent), 15, Look.SOFT, 500);
+            TextView text = Look.text(this, getString(silent), 15, Look.SOFT, 500);
             text.setPadding(dp(8), dp(8), 0, dp(8));
             mine.addView(text);
             return;
