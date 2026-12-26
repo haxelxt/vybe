@@ -465,6 +465,44 @@ async function check(server,bridge){
    await until('ritorno a Intorno a te',()=>!!find(t.nearby));
    player(null,true);await shows(one);
   });
+  await step('server di nuovo acceso con un brano: riaprire il profilo ricontrolla subito',async()=>{
+   const since=(path,at)=>bridge.seen.filter(r=>r.at>at&&r.path.endsWith(path)).map(r=>r.at);
+   openApp();
+   await tap(t.profile);
+   await until('brano inviato',()=>!!find(t.sent));
+   const start=Date.now();
+   bridge.set({down:true});
+   player(two);
+   openApp(); // Torna sul profilo.
+   await until('avviso',()=>!!find(t.failed));
+   // Dopo tre tentativi il prossimo è ad almeno 60 secondi dall'ultimo. Lo stesso vale per il
+   // controllo in background dopo due: se trovasse il server, farebbe riprovare anche il brano.
+   const lost=()=>since('/playback',start),polls=()=>since('/nearby',start);
+   await until('tentativi falliti',()=>lost().length>=3&&polls().length>=2,90);
+   assert.ok(find(t.failed));
+   shell('input','keyevent','HOME');
+   bridge.set({down:false});
+   const back=Date.now(),next=Math.min(lost().at(-1),polls().at(-1))+60000;
+   assert.ok(next-back>12000,'Il prossimo tentativo è troppo vicino: '+(next-back));
+   openApp();
+   await until('avviso sparito',()=>!!find(t.sent),8);
+   await until('richiesta annotata',()=>since('/playback',back).length>0);
+   const [again]=since('/playback',back);
+   console.log(`  riprovato dopo ${again-back} ms, ${Math.round((next-again)/1000)} s prima del previsto`);
+   assert.deepEqual(since('/nearby',back).filter(at=>at<again),[]);
+   await shows(two);
+   // Con l'ultimo invio riuscito, riaprire il profilo non aggiunge richieste.
+   shell('input','keyevent','HOME');
+   await wait(1000);
+   const quiet=Date.now();
+   openApp();
+   await wait(5000);
+   assert.ok(find(t.sent));
+   assert.deepEqual(since('/playback',quiet),[]);
+   shell('input','keyevent','BACK');
+   await until('ritorno a Intorno a te',()=>!!find(t.nearby));
+   player(one);await shows(one);
+  });
   await step('dopo 110 secondi il brano è ancora visibile',async()=>{
    for(const end=Date.now()+110000;Date.now()<end;await wait(2000))assert.equal((await live())[0]?.title,one.title);
   });

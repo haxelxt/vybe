@@ -58,7 +58,7 @@ public class Bridge extends NotificationListenerService {
     static void watch(Context context, Runnable listener) {
         observer = listener;
         watched = true;
-        if (settled) send(context);
+        if (settled || failures > 0) send(context);
     }
 
     static int status() { return status; }
