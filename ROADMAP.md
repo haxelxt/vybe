@@ -50,7 +50,8 @@ Emersi nelle prove. Quelli senza spunta sono ancora presenti.
 - [x] Blocchi indipendenti dai profili: restano finché chi li ha messi non li toglie, con un tetto che non elimina quelli esistenti.
 - [x] Blocchi che reggono anche se chi è bloccato cancella il profilo e si registra di nuovo: l'app conserva la chiave, prima la eliminava e tornava come un'altra persona. Reinstallare l'app li aggira ancora. Provato nell'emulatore.
 - [x] Pseudonimi senza caratteri invisibili o che invertono il testo, tolti dall'app e rifiutati dal server. Provato con i test unitari.
-- [x] Preferenze escluse dai backup e dal passaggio a un telefono nuovo, da Android 12 con regole dedicate. Controllato solo con lint: manca la prova di un trasferimento vero.
+- [x] Preferenze escluse dai backup e dal passaggio a un telefono nuovo, da Android 12 con regole dedicate. Controllato solo con lint.
+- [ ] Prova di un passaggio vero a un telefono nuovo: VYBE deve ripartire dalla registrazione.
 - [x] Controllo di sicurezza del 26 dicembre 2026 su server, app, dipendenze e cronologia git: nessun avviso RustSec noto e nessun segreto pubblicato.
 - [x] Android 16 (API 36), richiesto da Google Play. Provato negli emulatori con Android 16, 15 e 8, anche su schermi grandi e con la tastiera aperta.
 - [x] Identità interna separata dalla credenziale, pronta per altri modi di accedere.
@@ -82,7 +83,7 @@ Emersi nelle prove. Quelli senza spunta sono ancora presenti.
 
 ## Messa online
 
-- [ ] VPS, con PostgreSQL non esposto, avvio automatico e avvisi se il server si ferma. La prova di carico va ripetuta lì.
+- [ ] VPS, con PostgreSQL sulla stessa macchina e non esposto, perché il server gli si collega senza TLS, avvio automatico e avvisi se il server si ferma. La prova di carico va ripetuta lì.
 - [ ] Dominio. Il server oggi rifiuta ogni `Host` diverso da `localhost` e `127.0.0.1`: va reso configurabile.
 - [ ] HTTPS, con certificato rinnovato da solo.
 - [ ] Reverse proxy con un tempo massimo per le intestazioni: il server da solo aspetta senza limite chi le invia lentamente.
