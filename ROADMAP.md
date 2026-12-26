@@ -24,6 +24,7 @@
 - [x] Dati persistenti in PostgreSQL: profili, incontri, note, chat, blocchi e segnalazioni.
 - [x] Cancellazione del profilo dall'app, che un invio in ritardo non può annullare.
 - [x] Prova tra un tablet vero e l'emulatore: nota, risposta, chat, notifiche a schermo spento, blocco, segnalazione, esclusione e cancellazione del profilo.
+- [x] Prova con tre dispositivi insieme, il tablet vero con Spotify e due emulatori: ordine per affinità, note scritte nello stesso istante, chat separate, notifica a schermo spento, collegamento perso da uno solo, conferma persa, riavvio del server, pausa, blocco, segnalazione, esclusione e cancellazione. Nessun crash, nessun messaggio perso o doppio.
 - [ ] Prova tra due telefoni veri: precisione della posizione al chiuso e consumo.
 
 ## Difetti noti
