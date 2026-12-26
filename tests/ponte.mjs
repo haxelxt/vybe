@@ -6,10 +6,11 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 
 // target: indirizzo del server. slow: millisecondi di attesa prima di rispondere a nearby.
+// late: millisecondi tra l'arrivo di un messaggio al server e la sua conferma al telefono.
 // down: rifiuta tutto. lose: la prima richiesta che finisce così arriva al server, ma la
 // risposta si perde.
 export async function bridge(target){
- const worker=new Worker(new URL(import.meta.url),{workerData:{target,slow:0,down:false,lose:null}});
+ const worker=new Worker(new URL(import.meta.url),{workerData:{target,slow:0,late:0,down:false,lose:null}});
  const seen=[];
  const [port]=await once(worker,'message');
  worker.on('message',({id,...entry})=>{seen[id]=Object.assign(seen[id]||{},entry)});
@@ -41,6 +42,7 @@ function serve(rules){
     .on('error',reject).end(body));
    const answer=[];
    for await(const part of reply)answer.push(part);
+   if(rules.late&&req.url.endsWith('/note'))await wait(rules.late);
    const lost=!!rules.lose&&req.url.endsWith(rules.lose);
    parentPort.postMessage({id,status:reply.statusCode,ms:Date.now()-start,lost});
    if(lost){rules.lose=null;return}

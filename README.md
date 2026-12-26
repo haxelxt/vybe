@@ -410,14 +410,17 @@ I tempi non comprendono rete e HTTPS, e ogni telefono finto riusa la stessa conn
 ```powershell
 node tests/emulatore.mjs          # apre l'emulatore, da usare a mano
 node tests/emulatore.mjs --altro  # secondo telefono, con il primo già aperto
-node tests/emulatore.mjs --prova  # prova automatica senza finestra, circa 20 minuti
+node tests/emulatore.mjs --breve  # prova automatica breve, senza finestra
+node tests/emulatore.mjs --prova  # prova automatica completa, circa 20 minuti
 ```
 
 Lo script compila e installa VYBE e **Lettore finto**, una piccola app che pubblica una sessione multimediale senza audio. Per farsi riconoscere usa l'identificativo di Deezer: in VYBE seleziona Deezer e non installarla su un telefono personale.
 
 Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi provare note e chat. Chiudi per ultimo il primo: tiene acceso il server.
 
-La prova automatica usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione, riavvio del server, messaggi durante un aggiornamento lento, risposta persa, attese crescenti, esclusione, segnalazione delle conversazioni chiuse in italiano e inglese, cancellazione del profilo e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Come la simulazione, usa un database e una chiave propri. Schermate e registri finiscono in `target/emulatore`.
+Le prove automatiche sono due. Dopo una modifica basta la breve: si ferma dopo registrazione, persone vicine, note, chat e bozze. Per arrivare a un altro passaggio indica una parte del suo nome, per esempio `--breve "podcast"`; con un testo che non esiste li elenca tutti. I passaggi precedenti vengono comunque eseguiti, perché ognuno parte da dove finisce l'altro. Quella completa serve solo se la breve trova un problema, per capirne la causa.
+
+La prova completa usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, limite all'esplorazione, riavvio del server, messaggi durante un aggiornamento lento, risposta persa, bozze, attese crescenti, esclusione, segnalazione delle conversazioni chiuse in italiano e inglese, cancellazione del profilo e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Come la simulazione, usa un database e una chiave propri. Schermate e registri finiscono in `target/emulatore`.
 
 Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-36`, `build-tools;36.0.0`, `emulator` e `system-images;android-36;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 

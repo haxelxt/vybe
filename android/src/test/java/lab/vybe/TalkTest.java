@@ -14,4 +14,13 @@ public class TalkTest {
         assertEquals(R.string.note_waiting, Talk.problem(409, false));
         assertEquals(R.string.block_full, Talk.problem(507, false));
     }
+
+    @Test public void aConfirmationClearsOnlyTheTextThatWasSent() {
+        assertTrue(Talk.stillSent("ciao a te", "ciao a te"));
+        // The text is sent without the extra spaces, which stay in the field.
+        assertTrue(Talk.stillSent(" ciao  a te\n", "ciao a te"));
+        assertFalse(Talk.stillSent("ciao a te, come va?", "ciao a te"));
+        assertFalse(Talk.stillSent("altro", "ciao a te"));
+        assertFalse(Talk.stillSent("", "ciao a te"));
+    }
 }

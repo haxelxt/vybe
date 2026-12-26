@@ -178,6 +178,11 @@ final class Around {
 
     static boolean watched() { return observer != null; }
 
+    /** For the screen being watched, whichever it is now. */
+    static void redraw() {
+        if (observer != null) observer.run();
+    }
+
     /** Forgets everybody, and whatever is still on its way. */
     static void reset() {
         round++;
@@ -185,6 +190,7 @@ final class Around {
         state = State.LOADING;
         failures = 0;
         empty();
+        Drafts.clear();
         fix = null;
     }
 
@@ -311,6 +317,10 @@ final class Around {
             limited = data.getBoolean("limited");
             state = State.READY;
             Notices.prune(app, chats);
+            List<String> talking = new ArrayList<>(), hidden = new ArrayList<>();
+            for (Chat chat : chats) talking.add(chat.id());
+            for (Blocked person : blocked) hidden.add(person.id());
+            Drafts.prune(talking, hidden);
         } catch (JSONException | IOException | IllegalArgumentException invalid) {
             state = State.FAILED;
             // An answer that makes no sense: next time, everything from the start.

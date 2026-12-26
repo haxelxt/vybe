@@ -28,10 +28,10 @@
 
 ## Difetti noti
 
-Emersi nella prova sul tablet e ancora presenti.
+Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 
 - [ ] Chi ascolta con VYBE chiusa sparisce dagli elenchi dopo 10 minuti: decidere tra una scadenza più lunga e la posizione in background.
-- [ ] Il messaggio non inviato si perde uscendo dalla chat.
+- [x] Il messaggio non inviato si perdeva uscendo dalla chat: ora resta una bozza per persona, solo in memoria, e riprovare dopo il rientro non crea doppioni. Provato con i test unitari e nell'emulatore.
 - [ ] Con la condivisione in pausa o il profilo escluso, in basso resta "Fai partire un brano per farti vedere".
 - [ ] Senza server e senza un brano in ascolto, il profilo dice "In attesa del prossimo brano" e non segnala il problema.
 
@@ -68,6 +68,7 @@ Emersi nella prova sul tablet e ancora presenti.
 - [x] Elenco dei vicini più leggero quando molti sono nello stesso posto: artisti e titolo calcolati una volta per brano, copiati solo i primi 60. Stesso ordine e stessa visibilità, confrontati con il vecchio algoritmo su dati casuali.
 - [x] Prova di carico con 1000 e 3000 telefoni, in gruppi da 20 e tutti nello stesso posto: nessun errore, 99% entro 37 ms nel caso peggiore. Prima dell'elenco più leggero, con 3000 nello stesso posto falliva il 67% delle richieste.
 - [x] Strumenti di build aggiornati: Gradle 9.9.4 e plugin Android 9.5.3, con JDK 17.
+- [x] Due prove automatiche nell'emulatore: una breve dopo ogni modifica, che si ferma al passaggio indicato, e una completa solo se la breve trova un problema.
 - [ ] Prova di `compose.yaml` con Docker.
 - [ ] Backup del database e prova di ripristino, con la chiave conservata a parte.
 

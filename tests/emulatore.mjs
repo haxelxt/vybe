@@ -1,7 +1,9 @@
 // Prova l'app Android vera in un emulatore, con un lettore musicale finto e il server locale.
 //   node tests/emulatore.mjs           apre l'emulatore con le app installate, da usare a mano
 //   node tests/emulatore.mjs --altro   apre un secondo telefono sullo stesso server, per provare note e chat
-//   node tests/emulatore.mjs --prova   prova automatica senza finestra, circa 20 minuti
+//   node tests/emulatore.mjs --breve   prova automatica senza finestra, solo l'essenziale: fino a note, chat e bozze
+//   node tests/emulatore.mjs --breve "podcast"   come sopra, ma fino al passaggio con quel testo nel nome
+//   node tests/emulatore.mjs --prova   prova automatica completa, circa 20 minuti: se la breve trova un problema
 // Android 16 (API 36). VYBE_API=35 usa una versione precedente, se la sua immagine è installata.
 // Usa JAVA_HOME e ANDROID_HOME, altrimenti gli strumenti in ../vybe-tools.
 import {spawn,execFileSync} from 'node:child_process';
@@ -15,11 +17,22 @@ import {build as buildServer,command,isolated,start} from './server.mjs';
 import {here,north,phone} from './simula.mjs';
 
 const option=process.argv[2];
-if(![undefined,'--altro','--prova'].includes(option)){
- console.error('Uso: node tests/emulatore.mjs [--altro | --prova]');
+if(![undefined,'--altro','--breve','--prova'].includes(option)){
+ console.error('Uso: node tests/emulatore.mjs [--altro | --breve [passaggio] | --prova]');
  process.exit(1);
 }
-const auto=option==='--prova',other=option==='--altro',api=process.env.VYBE_API||'36';
+// Ogni passaggio parte da dove finisce il precedente: la prova breve può fermarsi prima, non saltarne.
+let last=null;
+if(option==='--breve'){
+ const plain=s=>s.toLowerCase().replaceAll('’',"'"),wanted=process.argv[3]||'conferma dopo l’uscita';
+ const steps=Array.from(fs.readFileSync(new URL(import.meta.url),'utf8').matchAll(/^  await step\('([^']+)'/gm),m=>m[1]);
+ last=steps.find(label=>plain(label).includes(plain(wanted)));
+ if(!last){
+  console.error('Nessun passaggio contiene "'+wanted+'". Ci sono:\n  '+steps.join('\n  '));
+  process.exit(1);
+ }
+}
+const auto=option==='--prova'||option==='--breve',other=option==='--altro',api=process.env.VYBE_API||'36';
 // Un dispositivo per versione: cambiare API non riusa i dati di un altro Android.
 const device=(auto?'vybe-prova':other?'vybe2':'vybe')+'-'+api;
 const windows=process.platform==='win32',exe=windows?'.exe':'';
@@ -172,6 +185,7 @@ function strings(language=''){
  return Object.fromEntries(Array.from(xml.matchAll(/<string name="([^"]+)">([^<]*)</g),m=>[m[1],m[2]]));
 }
 
+const ENOUGH=Symbol('fine della prova breve');
 async function check(server,bridge){
  const t=strings();
  const live=async()=>(await fetch(server.url+'/api/live',{signal:AbortSignal.timeout(2500)})).json();
@@ -183,6 +197,7 @@ async function check(server,bridge){
   const start=Date.now();
   await action();
   console.log(`✔ ${label} (${Math.round((Date.now()-start)/1000)} s)`);
+  if(label===last)throw ENOUGH;
  };
  const [friend,stranger,far]=[0,1,4].map(n=>phone(server.url,n));
  const one={title:'Midnight City',artist:'M83'},two={title:'La cura è "L\'amore" & altro',artist:'Björk'};
@@ -264,7 +279,11 @@ async function check(server,bridge){
    await until('messaggi arrivati',async()=>(await texts()).length===2+sent.length);
    assert.deepEqual(await texts(),['Ciao','Eccomi',...sent]);
   });
-  await step('risposta persa: si ripete l’invio e il messaggio resta uno',async()=>{
+  const field=()=>nodes().find(n=>n.class.endsWith('EditText'))?.text;
+  const empty=()=>['',t.message].includes(field());
+  const back=async()=>{await tap(t.back);await until('uscita dalla chat',()=>!!find(t.nearby))};
+  const enter=async()=>{await tap(friend.name);await until('chat aperta',()=>field()!==undefined)};
+  await step('risposta persa: si esce, si rientra, si ripete l’invio e il messaggio resta uno',async()=>{
    const before=await texts();
    bridge.set({lose:'/note'});
    await tap(t.message);
@@ -273,12 +292,43 @@ async function check(server,bridge){
    await tap(t.send);
    await until('messaggio arrivato, risposta persa',async()=>(await texts()).length===before.length+1);
    await wait(3500);
-   assert.ok(nodes().some(n=>n.text==='Unico'&&n.class.endsWith('EditText')),'Il testo non è più da inviare');
+   assert.equal(field(),'Unico','Il testo non è più da inviare');
+   await back();
+   await enter();
+   assert.equal(field(),'Unico','La bozza si è persa uscendo');
    await tap(t.send);
    await until('invio confermato',()=>notes().length>=first+2&&!!find(t.message));
    const [one,two]=notes().slice(first).map(r=>JSON.parse(r.body));
    assert.deepEqual(one,two);
    assert.deepEqual(await texts(),[...before,'Unico']);
+   await until('campo vuoto',empty);
+  });
+  await step('conferma dopo l’uscita: toglie la bozza inviata, non un testo più recente',async()=>{
+   const before=await texts();
+   // Tocca Invia, scrive altro ed esce prima che arrivi la conferma.
+   const sendAndLeave=async(text,more)=>{
+    await tap(t.message);
+    shell('input','text',text);
+    if(keyboard()){shell('input','keyevent','BACK');await until('chiusura della tastiera',()=>!keyboard());await wait(400)}
+    const all=nodes(),[go,out]=[t.send,t.back].map(label=>all.find(n=>n['content-desc']===label));
+    const first=notes().length;
+    bridge.set({late:2000});
+    adb('shell',`input tap ${go.x} ${go.y}; ${more?`input text ${more}; `:''}input tap ${out.x} ${out.y}`);
+    await wait(50);
+    assert.equal(notes().length,first+1);
+    assert.equal(notes().at(-1).status,undefined,'La conferma è arrivata prima dell’uscita');
+    await until('conferma',()=>notes().at(-1).status===204);
+    bridge.set({late:0});
+    await until('uscita dalla chat',()=>!!find(t.nearby));
+    await enter();
+   };
+   await sendAndLeave('Tardi');
+   assert.ok(empty(),'La bozza inviata è rimasta: '+field());
+   await sendAndLeave('Prima','Dopo');
+   assert.equal(field(),'PrimaDopo');
+   await tap(t.send);
+   await until('campo vuoto',empty);
+   assert.deepEqual(await texts(),[...before,'Tardi','Prima','PrimaDopo']);
   });
   await step('l’app rimanda la versione delle chat che ha già',async()=>{
    await until('aggiornamento con la versione',()=>JSON.parse(bridge.seen.filter(r=>r.path.endsWith('/nearby')).at(-1).body).since);
@@ -565,6 +615,7 @@ async function check(server,bridge){
   });
   console.log('Prova superata');
  }catch(error){
+  if(error===ENOUGH){console.log('Prova breve superata');return}
   try{
    fs.writeFileSync('target/emulatore/richieste.log',bridge.seen.map(r=>JSON.stringify(r)).join('\n'));
    screenshot('errore');

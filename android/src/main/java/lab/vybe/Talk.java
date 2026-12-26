@@ -3,8 +3,10 @@ package lab.vybe;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -20,7 +22,6 @@ import android.widget.Toast;
 
 import java.util.Arrays;
 import java.util.List;
-import java.util.UUID;
 import java.util.function.IntConsumer;
 
 /** One person: their song, the first note and, once answered, the chat. */
@@ -42,15 +43,14 @@ public class Talk extends Activity {
     private List<Object> shown;
     // Stay on screen even if they walk away while a note is being written.
     private Around.Person person;
-    // The last message not confirmed. Sent again with the same code it cannot arrive twice.
-    private String unsent, code;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         id = getIntent().getStringExtra(PERSON);
-        if (state != null) {
-            unsent = state.getString("unsent");
-            code = state.getString("code");
+        // Android may have closed the process meanwhile, and the drafts with it.
+        if (state != null && !Drafts.RUN.equals(state.getString("run")) && Device.enrolled(this)) {
+            Drafts.restore(id, new Drafts.Draft(state.getString("text", ""), state.getString("unsent"),
+                    state.getString("code")), state.getBoolean("talking"));
         }
         LinearLayout root = Look.column(this);
         root.setFitsSystemWindows(true);
@@ -106,6 +106,16 @@ public class Talk extends Activity {
             write();
             return true;
         });
+        // The draft is what counts: a text restored by the view may have been sent meanwhile.
+        input.setSaveEnabled(false);
+        fill();
+        input.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(Editable text) {
+                if (Device.enrolled(Talk.this)) Drafts.type(id, text.toString());
+            }
+        });
         compose.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
         send = icon(R.drawable.send, R.string.send, Look.LIME, this::write);
         LinearLayout.LayoutParams side = new LinearLayout.LayoutParams(dp(52), dp(52));
@@ -118,8 +128,20 @@ public class Talk extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
-        state.putString("unsent", unsent);
-        state.putString("code", code);
+        Drafts.Draft draft = Drafts.of(id);
+        state.putString("run", Drafts.RUN);
+        state.putString("text", draft.text());
+        state.putString("unsent", draft.unsent());
+        state.putString("code", draft.code());
+        state.putBoolean("talking", Drafts.talking(id));
+    }
+
+    // Changes the field only when the draft changed elsewhere: sent, or gone with the conversation.
+    private void fill() {
+        String text = Drafts.of(id).text();
+        if (input.getText().toString().equals(text)) return;
+        input.setText(text);
+        input.setSelection(input.length());
     }
 
     @Override protected void onResume() {
@@ -145,6 +167,7 @@ public class Talk extends Activity {
     }
 
     private void render() {
+        fill();
         Around.Chat chat = Around.chat(id);
         Around.Person near = Around.person(id);
         if (near != null) person = near;
@@ -223,22 +246,29 @@ public class Talk extends Activity {
     }
 
     private void write() {
-        String text = input.getText().toString().replaceAll("[\\p{Cc}\\p{Z}]+", " ").trim();
+        String text = clean(input.getText().toString());
         if (text.isEmpty() || !send.isEnabled()) return;
         send.setEnabled(false);
-        if (!text.equals(unsent)) {
-            unsent = text;
-            code = UUID.randomUUID().toString().replace("-", "");
-        }
+        String code = Drafts.send(id, text);
         Around.write(id, text, code, result -> {
             send.setEnabled(true);
             if (result == 204) {
-                unsent = null;
-                input.setText("");
+                Drafts.confirm(id, text, code);
+                // This screen may have been closed, and the same person opened again.
+                Around.redraw();
             } else {
                 explain(result);
             }
         });
+    }
+
+    private static String clean(String typed) {
+        return typed.replaceAll("[\\p{Cc}\\p{Z}]+", " ").trim();
+    }
+
+    /** Whether the field still holds the text just sent, and not something written meanwhile. */
+    static boolean stillSent(String typed, String sent) {
+        return clean(typed).equals(sent);
     }
 
     private void menu(View anchor) {
