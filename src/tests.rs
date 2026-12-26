@@ -2,13 +2,14 @@
 //! on the server indicated in DATABASE_URL.
 use crate::{
     app::App,
+    blocks::{self, Block},
     chats::{Chat, MESSAGES},
     closed::MOST,
     contacts::{self, Appearance, random},
     database::{self, Result, sweep},
     grid::Cell,
     nearby::{
-        Around,
+        Around, Since,
         tests::{LAT, LON, SETTLED, at, here, north, paused, spot, update},
     },
     now::Now,
@@ -316,7 +317,7 @@ async fn a_report_blocks_and_tells_who_wrote_what(db: PgPool) {
     assert_eq!(open.len(), 1);
     let around = look(&app, A, None, now).await;
     assert!(around.chats.is_empty() && around.people.is_empty());
-    assert_eq!(around.blocked[0].name.as_deref(), Some("Echo"));
+    assert_eq!(around.blocked.unwrap()[0].name.as_deref(), Some("Echo"));
     for other in [A, [99; 32]] {
         let handle = who(&app, A, other).await;
         assert_eq!(code(app.report(&A, &handle, Reason::Spam, now).await), 404);
@@ -813,7 +814,7 @@ async fn only_a_new_message_or_reason_makes_another_report(db: PgPool) {
     // Unblocked and silent since: nothing to add, but blocked again.
     ok(app.unblock(&A, &b, now).await);
     assert_eq!(report(Reason::Spam).await, (None, Ok(())));
-    assert_eq!(look(&app, A, None, now).await.blocked.len(), 1);
+    assert_eq!(look(&app, A, None, now).await.blocked.unwrap().len(), 1);
     assert_eq!(quoted(&app).await, all);
     // Somebody else's report of the same person, and one of somebody else, are others.
     let other = who(&app, C, B).await;
@@ -1032,7 +1033,7 @@ async fn a_block_outlives_the_profiles(db: PgPool) {
             assert!(look(&app, key, None, year).await.people.is_empty());
         }
         assert_eq!(blocked(&app, B, year).await, json!([]));
-        let mine = look(&app, A, None, year).await.blocked;
+        let mine = look(&app, A, None, year).await.blocked.unwrap();
         assert_eq!(mine.len(), 1);
         assert_eq!(mine[0].song.as_ref().unwrap().title, "Two");
         ok(app.unblock(&A, &mine[0].person, year).await);
@@ -1064,7 +1065,8 @@ async fn at_the_limit_new_blocks_are_refused_and_reports_still_count(db: PgPool)
     assert!(done.is_err());
     assert_eq!(count(&db, "reports").await, 1);
     let around = look(&app, A, None, now).await;
-    assert_eq!((around.blocked.len(), around.people.len()), (200, 1));
+    let blocked = around.blocked.unwrap();
+    assert_eq!((blocked.len(), around.people.len()), (200, 1));
     ok(app.unblock(&A, "0000000000000001", now).await);
     ok(app.block(&A, &b, now).await);
 }
@@ -1100,7 +1102,8 @@ async fn any_request_keeps_the_profile_and_silence_ends_it(db: PgPool) {
             if action == 0 { 3 } else { 2 }
         );
         let around = look(&app, A, None, later).await;
-        assert_eq!((around.chats.len(), around.blocked.len()), (1, 1));
+        let blocked = around.blocked.unwrap();
+        assert_eq!((around.chats.len(), blocked.len()), (1, 1));
     }
     // One of the two goes silent, and the conversation goes with them.
     later = later + days(300);
@@ -1240,7 +1243,7 @@ async fn two_ids_of_one_person_stay_two_people(db: PgPool) {
         }
         for (i, id) in ids.iter().enumerate() {
             ok(app.block(&A, id, later).await);
-            let mine = look(&app, A, None, later).await.blocked;
+            let mine = look(&app, A, None, later).await.blocked.unwrap();
             let mine: Vec<_> = mine.into_iter().map(|b| b.person).collect();
             assert_eq!(mine, ids[..=i]);
         }
@@ -1508,7 +1511,7 @@ async fn deleting_a_profile_leaves_only_what_a_report_may_need(db: PgPool) {
     join(&app, A, &update("One", "A"), now).await;
     assert_ne!(id(&app, A).await, gone);
     let around = look(&app, A, here(), now).await;
-    assert!(around.chats.is_empty() && around.blocked.is_empty());
+    assert!(around.chats.is_empty() && around.blocked.unwrap().is_empty());
 }
 
 #[sqlx::test]
@@ -1781,7 +1784,7 @@ async fn a_copy_of_the_database_tells_no_names_songs_or_messages(db: PgPool) {
         .1,
         Ok(())
     );
-    let blocked = look(&app, A, None, now).await.blocked;
+    let blocked = look(&app, A, None, now).await.blocked.unwrap();
     assert_eq!(blocked[0].name.as_deref(), Some("Pseudonimo-Leo"));
     assert!(blocked[0].song.is_some());
     check(&app).await;
@@ -2205,11 +2208,25 @@ async fn searches_use_indexes_with_ten_thousand_profiles(db: PgPool) {
 
 /// A phone with its own credential, over the real API.
 pub async fn call(app: &Router, key: &str, method: &str, path: &str, body: Value) -> (u16, Value) {
+    call_with(app, key, method, path, body, false).await
+}
+
+async fn call_with(
+    app: &Router,
+    key: &str,
+    method: &str,
+    path: &str,
+    body: Value,
+    partial: bool,
+) -> (u16, Value) {
     let mut request = Request::builder()
         .method(method)
         .uri(path)
         .header("Host", "localhost")
         .header("Content-Type", "application/json");
+    if partial {
+        request = request.header("Vybe-Partial", "1");
+    }
     if !key.is_empty() {
         request = request.header("Authorization", format!("Bearer {}", key.repeat(64)));
     }
@@ -2321,7 +2338,7 @@ async fn an_appearance_without_a_song_keeps_the_last_one(db: PgPool) {
     tx.commit().await.unwrap();
     assert_eq!(handles[0], who(&app, A, B).await);
     ok(app.block(&A, &handles[0], now).await);
-    let blocked = &look(&app, A, None, now).await.blocked[0];
+    let blocked = &look(&app, A, None, now).await.blocked.unwrap()[0];
     assert_eq!(blocked.song.as_ref().unwrap().title, "Two");
     assert_eq!(blocked.avatar, 3);
 }
@@ -2348,7 +2365,20 @@ async fn twenty_full_chats(db: &PgPool, now: Now) -> App {
 }
 
 async fn since(app: &App, key: Hash, version: &str, now: Now) -> Around {
-    ok(app.around(&key, None, Some(version), now).await)
+    let since = Since {
+        code: version,
+        partial: true,
+    };
+    ok(app.around(&key, None, Some(since), now).await)
+}
+
+// The first apps: they name a version, but want both lists every time.
+async fn since_before(app: &App, key: Hash, version: &str, now: Now) -> Around {
+    let since = Since {
+        code: version,
+        partial: false,
+    };
+    ok(app.around(&key, None, Some(since), now).await)
 }
 
 #[sqlx::test]
@@ -2379,15 +2409,136 @@ async fn nothing_new_costs_almost_nothing(db: PgPool) {
     assert_eq!(next.order.unwrap().len(), 20);
 }
 
-// What the app does with an answer: see Net.merge.
+#[sqlx::test]
+async fn two_hundred_blocks_travel_once(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A")], now).await;
+    let a = id(&app, A).await;
+    let mut tx = db.begin().await.unwrap();
+    for n in 0..blocks::PER_PERSON {
+        let block = Block {
+            owner: a,
+            handle: random().to_vec(),
+            person: a,
+            avatar: 1,
+            name: Some(format!("Pseudonimo {n}")),
+            song: update("Centro di gravità permanente", "Franco Battiato").song,
+        };
+        assert_eq!(ok(blocks::add(&mut tx, &app.keys, block).await), Ok(()));
+    }
+    tx.commit().await.unwrap();
+    let first = look(&app, A, None, now).await;
+    assert_eq!(first.blocked.as_ref().unwrap().len(), 200);
+    // An app that does not say it understands keeps getting all of them.
+    let old = since_before(&app, A, &first.version, now).await;
+    assert_eq!((&old.version, &old.order), (&first.version, &None));
+    assert_eq!(json!(old.blocked), json!(first.blocked));
+    assert_eq!(json!(old.closed), json!([]));
+    let before = json!(old).to_string().len();
+    let next = since(&app, A, &first.version, now).await;
+    assert_eq!(next.version, first.version);
+    assert!(next.blocked.is_none() && next.closed.is_none());
+    let after = json!(next).to_string().len();
+    println!("200 blocchi, nessuna novità: {before} byte prima, {after} dopo");
+    assert!(before > 25_000 && after < 200, "{before} {after}");
+    // Lifting one sends the others, and nothing else.
+    let gone = &first.blocked.as_ref().unwrap()[0].person;
+    ok(app.unblock(&A, gone, now).await);
+    let next = since(&app, A, &first.version, now).await;
+    assert_ne!(next.version, first.version);
+    assert_eq!(next.blocked.unwrap().len(), 199);
+    assert!(next.order.is_none() && next.closed.is_none());
+}
+
+#[sqlx::test]
+async fn unchanged_lists_survive_lost_answers_and_restarts(db: PgPool) {
+    let now = Now::new();
+    let app = crowd(&db, &[("One", "A"), ("Two", "B")], now).await;
+    assert_eq!(write(&app, B, A, "Ciao", now).await, 204);
+    let first = look(&app, A, None, now).await;
+    let b = who(&app, A, B).await;
+    ok(app.block(&A, &b, now).await);
+    // However many answers are lost, both lists come again until one arrives.
+    for _ in 0..3 {
+        let lost = since(&app, A, &first.version, now).await;
+        assert_eq!(lost.blocked.unwrap().len(), 1);
+        assert_eq!(lost.closed.unwrap().len(), 1);
+    }
+    let second = since(&app, A, &first.version, now).await;
+    let next = since(&app, A, &second.version, now).await;
+    assert!(next.blocked.is_none() && next.closed.is_none());
+    // A change undone while its answer was lost: what the phone has is right again.
+    ok(app.unblock(&A, &b, now).await);
+    let lost = since(&app, A, &second.version, now).await;
+    assert!(lost.blocked.unwrap().is_empty());
+    ok(app.block(&A, &b, now).await);
+    let next = since(&app, A, &second.version, now).await;
+    assert!(next.blocked.is_none_or(|list| list.len() == 1));
+    // Another server remembers no version.
+    let app = App::new(db.clone(), (*app.keys).clone(), 10_000);
+    let back = since(&app, A, &next.version, now).await;
+    assert_eq!(back.blocked.unwrap().len(), 1);
+    assert_eq!(back.closed.unwrap().len(), 1);
+    let next = since(&app, A, &back.version, now).await;
+    assert!(next.blocked.is_none() && next.closed.is_none());
+}
+
+#[sqlx::test]
+async fn a_closed_conversation_that_expires_leaves_the_phone(db: PgPool) {
+    let now = Now::new();
+    let (app, _) = ended(&db, false, true, now).await;
+    let first = look(&app, B, None, now).await;
+    assert_eq!(first.closed.unwrap().len(), 1);
+    let last = now + minutes(7 * 24 * 60 - 1);
+    let next = since(&app, B, &first.version, last).await;
+    assert!(next.closed.is_none());
+    // Whether or not the cleanup came by.
+    let late = now + days(7) + minutes(1);
+    let next = since(&app, B, &first.version, late).await;
+    assert!(next.closed.unwrap().is_empty() && next.blocked.is_none());
+    ok(sweep(&app, late).await);
+    let after = since(&app, B, &next.version, late).await;
+    assert!(after.closed.is_none());
+}
+
+#[sqlx::test]
+async fn only_an_app_that_asks_gets_null_lists(db: PgPool) {
+    let app = crate::router(App::test(db).await, false);
+    register(&app, "a").await;
+    let path = "/api/me/nearby";
+    let (_, first) = call(&app, "a", "POST", path, json!({"place":null})).await;
+    let again = json!({"place":null,"since":first["version"]});
+    let (_, old) = call(&app, "a", "POST", path, again.clone()).await;
+    assert_eq!((&old["blocked"], &old["closed"]), (&json!([]), &json!([])));
+    let (_, new) = call_with(&app, "a", "POST", path, again, true).await;
+    assert_eq!(
+        (&new["blocked"], &new["closed"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert_eq!(new["version"], first["version"]);
+    // Without a version there is nothing to compare with.
+    let (_, new) = call_with(&app, "a", "POST", path, json!({"place":null}), true).await;
+    assert_eq!((&new["blocked"], &new["closed"]), (&json!([]), &json!([])));
+}
+
+// What the app does with an answer: see Net.merge. The two lists are kept under their name.
 fn merge(mine: &mut HashMap<String, Value>, version: &mut String, answer: Around) {
     *version = answer.version;
+    let kept = ["blocked", "closed"].map(|list| (list, mine.remove(list)));
+    let sent = [
+        answer.blocked.map(|l| json!(l)),
+        answer.closed.map(|l| json!(l)),
+    ];
     for chat in &answer.chats {
         mine.insert(chat.person.clone(), json!(chat));
     }
     if let Some(order) = answer.order {
         mine.retain(|person, _| order.contains(person));
         assert_eq!(mine.len(), order.len(), "a chat the phone never got");
+    }
+    for ((list, kept), sent) in kept.into_iter().zip(sent) {
+        let now = sent.or(kept).expect("a list the phone never got");
+        mine.insert(list.into(), now);
     }
 }
 
@@ -2413,7 +2564,9 @@ async fn updates_survive_lost_answers_and_restarts(db: PgPool) {
             6 => {
                 // The chat goes, and later another one starts from zero.
                 code(app.block(&A, &handle, now).await);
-                code(app.unblock(&A, &handle, now).await);
+                if round % 2 == 0 {
+                    code(app.unblock(&A, &handle, now).await);
+                }
             }
             7 => {
                 let mut renamed = update("Two", "B");
@@ -2441,10 +2594,15 @@ async fn updates_survive_lost_answers_and_restarts(db: PgPool) {
         // From another server, whose memory knows nothing of this phone.
         let fresh = App::new(db.clone(), (*app.keys).clone(), 10_000);
         let all = look(&fresh, A, None, now).await;
+        let lists = [
+            ("blocked", json!(all.blocked)),
+            ("closed", json!(all.closed)),
+        ];
         let all: HashMap<_, _> = all
             .chats
             .iter()
             .map(|c| (c.person.clone(), json!(c)))
+            .chain(lists.map(|(name, list)| (name.into(), list)))
             .collect();
         assert_eq!(mine, all, "round {round}");
     }

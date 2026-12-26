@@ -61,6 +61,7 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 - [ ] Segnalare un messaggio preciso.
 - [x] Esclusione e riammissione di un profilo con il server acceso. Resta anche dopo la cancellazione del profilo.
 - [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 138 byte.
+- [x] Persone bloccate e conversazioni chiuse inviate solo quando cambiano, anche con risposte perse, riavvio del server e scadenza dopo 7 giorni. Con 200 blocchi e nessuna novità, da circa 31 KB a 142 byte. Le app già installate continuano a riceverle sempre.
 - [x] Messaggi che non aspettano il polling, in ordine e senza doppioni se si ripete l'invio.
 - [x] Tentativi sempre più radi quando il server non risponde.
 - [x] Indirizzo del server scelto quando si compila l'app.

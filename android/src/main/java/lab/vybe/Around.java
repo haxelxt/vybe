@@ -57,7 +57,7 @@ final class Around {
     private static boolean visible, limited;
     private static List<Person> people = List.of();
     private static List<Chat> chats = List.of();
-    // The version of the chats above, for the server to send only what changed since.
+    // The version of the chats, the blocked and the closed, to get only what changed since.
     private static String version;
     // In a row, only touched by the main thread.
     private static int failures;
@@ -300,9 +300,10 @@ final class Around {
                 nextChats = Net.merge(order, known, changed);
             }
             String nextVersion = data.getString("version");
-            List<Blocked> nextBlocked = new ArrayList<>();
-            list = data.getJSONArray("blocked");
-            for (int i = 0; i < list.length(); i++) {
+            // Null when nothing changed.
+            List<Blocked> nextBlocked = data.isNull("blocked") ? blocked : new ArrayList<>();
+            list = data.optJSONArray("blocked");
+            for (int i = 0; list != null && i < list.length(); i++) {
                 JSONObject item = list.getJSONObject(i);
                 JSONObject song = item.optJSONObject("song");
                 nextBlocked.add(new Blocked(item.getString("person"), item.getInt("avatar"),
@@ -310,8 +311,8 @@ final class Around {
                         song == null ? null : song.getString("title"),
                         song == null ? null : song.getString("artist")));
             }
-            List<Closed> nextClosed = new ArrayList<>();
-            // Missing from a server older than this app.
+            // Null as above, missing from a server older than this app.
+            List<Closed> nextClosed = data.has("closed") && data.isNull("closed") ? closed : new ArrayList<>();
             list = data.optJSONArray("closed");
             for (int i = 0; list != null && i < list.length(); i++) {
                 JSONObject item = list.getJSONObject(i);

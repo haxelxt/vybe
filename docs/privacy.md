@@ -43,7 +43,7 @@ Solo in memoria, quindi mai nei backup e mai dopo un riavvio:
 - **Brano attuale:** non è più visibile dopo 100 secondi senza aggiornamenti.
 - **Posizione:** solo l'ultima cella di circa 100 metri. Le coordinate esatte arrivano al server, che le converte subito e non le conserva. Dopo 10 minuti senza aggiornamenti, o subito con la pausa, non compari più negli elenchi. La cella resta fino a circa un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 - **Zone guardate:** le celle che il tuo telefono ha potuto vedere nell'ultima ora, solo per limitare l'esplorazione. Fino a 45 secondi dopo un passaggio resta anche la cella precedente.
-- **Chat già ricevute:** quali chat ha il tuo telefono, con avatar, pseudonimo e numero di messaggi ma senza testi, per inviargli solo le novità. Al massimo 24 ore dopo l'ultima richiesta.
+- **Chat già ricevute:** quali chat ha il tuo telefono, con avatar, pseudonimo e numero di messaggi ma senza testi, per inviargli solo le novità. Dell'elenco dei blocchi e di quello delle conversazioni chiuse solo un hash. Al massimo 24 ore dopo l'ultima richiesta.
 - **Artisti recenti:** gli ultimi 30, solo per ordinare il tuo elenco. Gli altri non li vedono. Spariscono dopo 24 ore senza usare l'app.
 
 Sul telefono e nel browser:

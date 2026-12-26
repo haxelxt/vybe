@@ -12,6 +12,7 @@ use crate::{
     profile::{Hash, hash, lock},
     reports::Reason,
     seal::unhex,
+    updates::{Held, digest},
 };
 use axum::{
     Json, Router,
@@ -105,17 +106,25 @@ pub struct Around {
     // Too many different cells: nothing to see until some time has passed.
     pub limited: bool,
     pub people: Vec<Person>,
-    /// Names the list of chats the phone has after this answer. It sends it back to get
-    /// only what changed since.
+    /// Names what the phone has after this answer. It sends it back to get only what
+    /// changed since.
     pub version: String,
-    /// Every chat there is now, by person, or None if nothing changed. The phone drops
+    /// Every chat there is now, by person, or None if none changed. The phone drops
     /// those that are missing.
     pub order: Option<Vec<String>>,
     /// Only those that are new to the phone or changed, with all their messages.
     pub chats: Vec<Chat>,
-    pub blocked: Vec<Blocked>,
-    /// Conversations that are gone, whose people can still be reported.
-    pub closed: Vec<Closed>,
+    /// None if nothing changed, only for a phone that says it understands.
+    pub blocked: Option<Vec<Blocked>>,
+    /// Conversations that are gone, whose people can still be reported. None as above.
+    pub closed: Option<Vec<Closed>>,
+}
+
+/// What the phone says it has already.
+pub struct Since<'a> {
+    pub code: &'a str,
+    /// Whether it keeps its lists when they are None. The first apps do not.
+    pub partial: bool,
 }
 
 // Somebody in range, before the viewer gets a handle for them.
@@ -258,7 +267,7 @@ impl App {
         &self,
         key: &Hash,
         place: Option<Cell>,
-        since: Option<&str>,
+        since: Option<Since<'_>>,
         now: Now,
     ) -> Result<Around> {
         let me = self.enter(key, now).await?;
@@ -271,7 +280,7 @@ impl App {
         let (limited, near, known) = {
             let mut table = self.table.lock().unwrap();
             let phone = table.enter(me.id, me.avatar, me.sharing, now.tick);
-            let known = since.and_then(|code| Some((code, phone.updates.since(code)?)));
+            let known = since.and_then(|s| Some((phone.updates.since(s.code)?, s)));
             let (limited, near) = table.look(me.id, place, &hidden, now.tick);
             (limited, near, known)
         };
@@ -307,31 +316,41 @@ impl App {
             affinity: p.affinity,
         });
         let heads = chats::heads(&mut tx, &self.keys, me.id).await?;
-        let same = known.as_ref().filter(|(_, known)| **known == heads);
-        let same = same.map(|(code, _)| String::from(*code));
-        let changed = heads
-            .iter()
-            .filter(|head| known.as_ref().is_none_or(|(_, k)| !k.contains(head)));
+        let blocked = blocks::list(&mut tx, &self.keys, me.id).await?;
+        let closed = closed::list(&mut tx, &self.keys, me.id, now).await?;
+        let held = Held {
+            heads,
+            blocked: digest(&blocked),
+            closed: digest(&closed),
+        };
+        let had = known.as_ref().map(|(had, _)| &**had);
+        let partial = known.as_ref().is_some_and(|(_, since)| since.partial);
+        let unchanged = had.is_some_and(|had| had.heads == held.heads);
+        let order = held.heads.iter().map(|head| head.person.clone());
+        let order = (!unchanged).then(|| order.collect());
+        let changed = held.heads.iter();
+        let changed = changed.filter(|head| had.is_none_or(|had| !had.heads.contains(head)));
         let changed = changed.cloned().collect();
+        let same_blocked = partial && had.is_some_and(|had| had.blocked == held.blocked);
+        let same_closed = partial && had.is_some_and(|had| had.closed == held.closed);
         let mut around = Around {
             visible,
             limited,
             people: people.collect(),
             version: String::new(),
-            order: None,
+            order,
             chats: chats::read(&mut tx, &self.keys, me.id, changed).await?,
-            blocked: blocks::list(&mut tx, &self.keys, me.id).await?,
-            closed: closed::list(&mut tx, &self.keys, me.id, now).await?,
+            blocked: (!same_blocked).then_some(blocked),
+            closed: (!same_closed).then_some(closed),
         };
         tx.commit().await?;
-        around.version = match same {
-            Some(code) => code,
-            None => {
-                around.order = Some(heads.iter().map(|head| head.person.clone()).collect());
+        around.version = match known {
+            Some((had, since)) if *had == held => since.code.into(),
+            _ => {
                 let mut table = self.table.lock().unwrap();
-                // Excluded meanwhile: a version nobody knows, so all of them next time.
+                // Excluded meanwhile: a version nobody knows, so everything next time.
                 let phone = table.listeners.get_mut(&me.id);
-                phone.map(|p| p.updates.send(heads)).unwrap_or_default()
+                phone.map(|p| p.updates.send(held)).unwrap_or_default()
             }
         };
         Ok(around)
@@ -342,7 +361,7 @@ impl App {
 #[serde(deny_unknown_fields)]
 struct Look {
     place: Option<Cell>,
-    // The version of the last answer that arrived. Without one, all the chats.
+    // The version of the last answer that arrived. Without one, everything.
     since: Option<String>,
 }
 
@@ -360,13 +379,19 @@ struct Report {
     reason: Reason,
 }
 
+// A header and not a field of the body: the first servers refuse fields they do not know.
+const PARTIAL: &str = "vybe-partial";
+
 async fn around(
     State(app): State<App>,
     headers: HeaderMap,
     Json(look): Json<Look>,
 ) -> Result<Json<Around>> {
     let key = hash(&headers)?;
-    let since = look.since.as_deref();
+    let since = look.since.as_deref().map(|code| Since {
+        code,
+        partial: headers.contains_key(PARTIAL),
+    });
     Ok(Json(app.around(&key, look.place, since, Now::new()).await?))
 }
 

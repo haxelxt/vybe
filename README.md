@@ -258,7 +258,8 @@ Vale anche se Leo, invece di bloccare, cancella il profilo: la segnalazione part
 
 ### Traffico e rete
 
-- **Solo le novità.** Ogni risposta di `/api/me/nearby` ha una versione, che l'app rimanda alla richiesta successiva. Il server invia solo le chat cambiate da allora, intere, e l'ordine di tutte: quelle che non ci sono più vanno tolte. Con 20 chat piene e nessuna novità la risposta passa da circa 125 KB a 138 byte.
+- **Solo le novità.** Ogni risposta di `/api/me/nearby` ha una versione, che l'app rimanda alla richiesta successiva. Il server invia solo le chat cambiate da allora, intere, e l'ordine di tutte: quelle che non ci sono più vanno tolte. Con 20 chat piene e nessuna novità la risposta passa da circa 125 KB a 142 byte.
+- **Blocchi e conversazioni chiuse.** I due elenchi viaggiano interi, ma solo quando cambiano rispetto a quella versione: se sono uguali valgono `null` e l'app tiene i suoi. Con 200 blocchi e nessuna novità la risposta passa da circa 31 KB a 142 byte. L'app dichiara di accettare i `null` con l'intestazione `Vybe-Partial`: alle app precedenti, che non la inviano, gli elenchi arrivano sempre. Un server precedente la ignora, mentre rifiuterebbe un campo nuovo nella richiesta.
 - **Risposte perse.** Il server tiene in memoria l'ultima versione confermata dal telefono e l'ultima inviata. Se una risposta si perde, l'app chiede di nuovo a partire da quella che ha. Se una delle due parti riparte, si torna a un invio completo.
 - **Tre file separate.** Brano e profilo, aggiornamenti, messaggi: ognuna in ordine, nessuna aspetta le altre. Blocchi e segnalazioni stanno nella fila dei messaggi.
 - **Niente doppioni.** Ogni messaggio ha un codice casuale. Se la risposta non arriva, il testo resta da inviare: riprovare usa lo stesso codice e il server non lo scrive due volte. Il codice vale finché il messaggio è tra gli ultimi 50 della chat.
@@ -459,7 +460,7 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 | `DELETE /api/me` | La stessa | Cancella il profilo |
 | `PUT /api/me/playback` | La stessa | Aggiorna profilo e brano del telefono |
 | `GET /api/me/playback` | La stessa | Rilegge i propri dati |
-| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni, persone bloccate e, in `closed`, le conversazioni chiuse ancora da segnalare, senza messaggi. Con `"since"` uguale all'ultima `version` ricevuta, `chats` contiene solo le chat cambiate e `order` tutte quelle rimaste, o `null` se non è cambiato nulla. `limited` è `true` oltre il limite all'esplorazione |
+| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni, persone bloccate e, in `closed`, le conversazioni chiuse ancora da segnalare, senza messaggi. Con `"since"` uguale all'ultima `version` ricevuta, `chats` contiene solo le chat cambiate e `order` tutte quelle rimaste, o `null` se non ne è cambiata nessuna. Se c'è anche l'intestazione `Vybe-Partial`, `blocked` e `closed` sono `null` quando non sono cambiati. `limited` è `true` oltre il limite all'esplorazione |
 | `POST /api/people/{id}/note` | La stessa | Scrive una nota o un messaggio: `{"text":"Ciao","code":"…"}`. `code` sono 32 cifre esadecimali casuali, nuove per ogni messaggio e uguali se lo si ripete. 409 per una seconda nota senza risposta, 404 per una prima nota a chi non è più vicino |
 | `POST /api/people/{id}/ignore` | La stessa | Ignora la nota ricevuta |
 | `POST /api/people/{id}/block` | La stessa | Blocca la persona. 507 se è stato raggiunto il limite di blocchi |
@@ -501,7 +502,7 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 | [src/nearby.rs](src/nearby.rs) | Persone vicine, affinità e richieste sulle persone |
 | [src/contacts.rs](src/contacts.rs) | Incontri e ID temporanei |
 | [src/chats.rs](src/chats.rs) | Note e chat |
-| [src/updates.rs](src/updates.rs) | Quali chat ha già ogni telefono |
+| [src/updates.rs](src/updates.rs) | Che cosa ha già ogni telefono |
 | [src/blocks.rs](src/blocks.rs) | Blocchi, indipendenti dai profili |
 | [src/reports.rs](src/reports.rs) | Blocco, sblocco e segnalazioni |
 | [src/closed.rs](src/closed.rs) | Copie delle conversazioni chiuse, per 7 giorni, e messaggi allegati alle segnalazioni |
@@ -529,7 +530,7 @@ cd android
 .\gradlew.bat testDebugUnitTest lintDebug
 ```
 
-`cargo test nothing_new -- --nocapture` mostra i byte inviati con 20 chat piene e nessuna novità, prima e dopo.
+`cargo test nothing_new -- --nocapture` mostra i byte inviati con 20 chat piene e nessuna novità, prima e dopo. `cargo test two_hundred -- --nocapture` fa lo stesso con 200 blocchi.
 
 `CHROME_PATH` indica un altro eseguibile di Chrome. [GitHub Actions](.github/workflows/verifiche.yml) ripete le verifiche e compila l'APK a ogni push e pull request.
 

@@ -26,7 +26,7 @@ export const phone=(url,number)=>({
  key:createHash('sha256').update('vybe-telefono-finto-'+number).digest('hex'),
  async call(method,path,body,key=this.key){
   const response=await fetch(url+path,{method,
-   headers:{'Content-Type':'application/json',Authorization:'Bearer '+key},
+   headers:{'Content-Type':'application/json',Authorization:'Bearer '+key,'Vybe-Partial':'1'},
    body:body&&JSON.stringify(body),signal:AbortSignal.timeout(2500)});
   return {status:response.status,data:response.status===200?await response.json():null};
  },
@@ -41,9 +41,10 @@ export const phone=(url,number)=>({
  },
  post(path,body){return this.call('POST',path,body)},
  leave(){return this.call('DELETE','/api/me')},
- // Come l'app: riceve solo le chat cambiate e le unisce a quelle che ha. Con lost la
- // risposta non arriva mai, e il telefono resta com'era.
- chats:[],version:null,
+ // Come l'app: riceve solo le chat cambiate e le unisce a quelle che ha, e tiene blocchi e
+ // conversazioni chiuse quando sono null. Con lost la risposta non arriva mai, e il telefono
+ // resta com'era.
+ chats:[],blocked:[],closed:[],version:null,
  async nearby(place=null,{lost}={}){
   const reply=await this.post('/api/me/nearby',{place,since:this.version}),{data}=reply;
   if(!data||lost)return reply;
@@ -53,8 +54,10 @@ export const phone=(url,number)=>({
    this.chats=data.order.map(person=>all.get(person));
    assert.ok(this.chats.every(Boolean),'Manca una chat mai ricevuta');
   }
+  this.blocked=data.blocked??this.blocked;
+  this.closed=data.closed??this.closed;
   this.version=data.version;
-  return {...reply,data:{...data,chats:this.chats}};
+  return {...reply,data:{...data,chats:this.chats,blocked:this.blocked,closed:this.closed}};
  },
  write(person,text,once=code()){return this.post(`/api/people/${person}/note`,{text,code:once})},
  act(person,action,body={}){return this.post(`/api/people/${person}/${action}`,body)}

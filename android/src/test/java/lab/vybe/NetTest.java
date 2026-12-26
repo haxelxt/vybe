@@ -139,6 +139,13 @@ public class NetTest {
         }
     }
 
+    @Test public void everyRequestSaysThatListsMayBeNull() throws Exception {
+        try (Server server = new Server(request -> reply("200 OK", "{}"))) {
+            Net.call(server.url, "k", "POST", "/nearby", "{}");
+            assertTrue(server.arrived.get(0).toLowerCase().contains("\r\nvybe-partial: 1\r\n"));
+        }
+    }
+
     @Test public void pausesGrowUpToTheLongest() {
         int[] expected = {3000, 3000, 6000, 12000, 24000, 48000, 60000, 60000};
         for (int n = 0; n < expected.length; n++) {

@@ -39,6 +39,8 @@ final class Net {
             conn.setRequestMethod(method);
             conn.setRequestProperty("Authorization", "Bearer " + credential);
             conn.setRequestProperty("Content-Type", "application/json");
+            // This app keeps its lists when they arrive as null. Older servers ignore it.
+            conn.setRequestProperty("Vybe-Partial", "1");
             if (!method.equals("DELETE")) {
                 conn.setDoOutput(true);
                 try (OutputStream out = conn.getOutputStream()) {
