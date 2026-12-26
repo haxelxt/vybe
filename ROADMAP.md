@@ -33,7 +33,7 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 - [ ] Chi ascolta con VYBE chiusa sparisce dagli elenchi dopo 10 minuti: decidere tra una scadenza più lunga e la posizione in background.
 - [x] Il messaggio non inviato si perdeva uscendo dalla chat: ora resta una bozza per persona, solo in memoria, e riprovare dopo il rientro non crea doppioni. Provato con i test unitari e nell'emulatore.
 - [x] Con la condivisione in pausa o il profilo escluso, in basso restava "Fai partire un brano per farti vedere": ora dice "Condivisione in pausa" o "Profilo escluso". Provato nell'emulatore.
-- [ ] Senza server e senza un brano in ascolto, il profilo dice "In attesa del prossimo brano" e non segnala il problema.
+- [x] Senza server e senza un brano in ascolto, il profilo diceva "In attesa del prossimo brano" e non segnalava il problema: ora lo segnala entro circa 15 secondi e l'avviso sparisce da solo. A schermata chiusa nessuna richiesta in più. Provato nell'emulatore.
 
 ## Prima di uscire da localhost
 

@@ -68,7 +68,7 @@ public class Setup extends Activity {
             finish();
             return;
         }
-        Bridge.observe(this::refresh);
+        Bridge.watch(this, this::refresh);
         refresh();
     }
 

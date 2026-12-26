@@ -422,6 +422,49 @@ async function check(server,bridge){
    player(null,false);await shows(null);
    player(null,true);await shows(one);
   });
+  await step('server irraggiungibile senza un brano: il profilo lo segnala, poi torna da solo',async()=>{
+   const sent=from=>bridge.seen.slice(from).filter(r=>r.path.endsWith('/playback'));
+   const shown=async(text,seconds)=>{
+    const start=Date.now();
+    await until(text,()=>!!find(text),seconds);
+    console.log(`  dopo ${Math.round((Date.now()-start)/1000)} s: ${text}`);
+   };
+   player(null,false);await shows(null);
+   openApp();
+   await tap(t.profile);
+   await shown(t.ready,10);
+   const start=Date.now();
+   bridge.set({down:true});
+   await shown(t.failed,20);
+   screenshot('profilo-senza-server');
+   // Le attese crescono: la prima è di 15-18 secondi, la seconda di 30-36.
+   const tries=()=>sent(0).filter(r=>r.at>start).map(r=>r.at);
+   await until('altri due tentativi',()=>tries().length>=3,65);
+   const [lost,first,second]=tries();
+   assert.ok(first-lost<20000&&second-first>25000,`${first-lost} ${second-first}`);
+   bridge.set({down:false});
+   await shown(t.ready,80);
+   // A schermata chiusa niente più controlli, né dopo una risposta né dopo un errore.
+   const quiet=async()=>{
+    shell('input','keyevent','HOME');
+    await wait(1000);
+    const from=bridge.seen.length;
+    await wait(25000);
+    assert.deepEqual(sent(from),[]);
+   };
+   await quiet();
+   openApp(); // Torna sul profilo, che era rimasto aperto.
+   await shown(t.ready,10);
+   bridge.set({down:true});
+   await shown(t.failed,20);
+   await quiet();
+   bridge.set({down:false});
+   openApp();
+   await shown(t.ready,10);
+   shell('input','keyevent','BACK');
+   await until('ritorno a Intorno a te',()=>!!find(t.nearby));
+   player(null,true);await shows(one);
+  });
   await step('dopo 110 secondi il brano è ancora visibile',async()=>{
    for(const end=Date.now()+110000;Date.now()<end;await wait(2000))assert.equal((await live())[0]?.title,one.title);
   });

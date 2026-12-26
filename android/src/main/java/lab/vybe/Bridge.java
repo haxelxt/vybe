@@ -27,6 +27,12 @@ public class Bridge extends NotificationListenerService {
     private static Runnable timer;
     // In a row, only touched by the main thread.
     private static int failures;
+    // Without a song, how often the profile page checks that the server still answers.
+    private static final int CHECK = 10000;
+    // Whether the server has everything and there is no song to repeat: whatever is sent
+    // then is only a check, for the profile page.
+    private static boolean settled;
+    private static boolean watched;
 
     private MediaSessionManager manager;
     private final List<MediaController> players = new ArrayList<>();
@@ -43,7 +49,18 @@ public class Bridge extends NotificationListenerService {
         return context.getSharedPreferences("vybe", MODE_PRIVATE);
     }
 
-    static void observe(Runnable listener) { observer = listener; }
+    static void observe(Runnable listener) {
+        observer = listener;
+        watched = false;
+    }
+
+    /** For the profile page, which also tells when the server does not answer. */
+    static void watch(Context context, Runnable listener) {
+        observer = listener;
+        watched = true;
+        if (settled) send(context);
+    }
+
     static int status() { return status; }
     static Music.Song current() { return current; }
     static boolean hasAccess() { return connected != null; }
@@ -150,6 +167,12 @@ public class Bridge extends NotificationListenerService {
 
     // Main-thread state transitions invalidate queued tracks before a pause or source change.
     private static void sync(Context context) {
+        settled = false;
+        send(context);
+    }
+
+    private static void send(Context context) {
+        if (settled && !watched) return;
         Context app = context.getApplicationContext();
         SharedPreferences settings = prefs(app);
         long version = ++revision;
@@ -158,19 +181,21 @@ public class Bridge extends NotificationListenerService {
         Around.background(app, sharing);
         Music.Song song = sharing ? connected.readSong() : null;
         current = song;
+        if (song != null) settled = false;
         if (!settings.getBoolean("adult", false)) {
             display(R.string.waiting);
             return;
         }
         // The next time VYBE is opened Around finds out whether it is over.
         if (Device.excluded()) {
+            settled = false;
             failures = 1;
             display(R.string.excluded);
             return;
         }
         String name = settings.getString("name", "");
         int avatar = settings.getInt("avatar", 0);
-        display(R.string.syncing);
+        if (!settled) display(R.string.syncing);
         Net.PROFILE.execute(() -> {
             // The profile may have been deleted since this was queued.
             if (revision != version || !Device.enrolled(app)) return;
@@ -184,12 +209,14 @@ public class Bridge extends NotificationListenerService {
                     Around.reachable();
                     if (revision != version) return;
                     display(!sharing ? R.string.paused : song == null ? R.string.ready : R.string.sent);
-                    if (song != null) later(app, 45000);
+                    settled = song == null;
+                    later(app, settled ? CHECK : 45000);
                 });
             } catch (Exception unavailable) {
                 MAIN.post(() -> {
                     if (revision != version) return;
                     if (Device.excluded()) {
+                        settled = false;
                         failures = 1;
                         display(R.string.excluded);
                         return;
@@ -205,7 +232,7 @@ public class Bridge extends NotificationListenerService {
     static void reachable(Context app) {
         if (failures == 0) return;
         failures = 0;
-        sync(app);
+        send(app);
     }
 
     /** Deletes the profile. Nothing changes on the phone unless the server confirms. */
@@ -243,7 +270,7 @@ public class Bridge extends NotificationListenerService {
     }
 
     private static void later(Context app, int delay) {
-        timer = () -> sync(app);
+        timer = () -> send(app);
         MAIN.postDelayed(timer, delay);
     }
 }
