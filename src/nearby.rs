@@ -625,6 +625,115 @@ pub mod tests {
         assert!(!around(&mut table, 1, None, later).visible);
     }
 
+    // Phone 1 closes VYBE at second 0 and keeps listening: its song and the requests in the
+    // background go on without a position. Phone 2 stays with VYBE open. Until this second.
+    fn closed(seconds: u64, now: Instant) -> (Table, Instant) {
+        let mut table = crowd(&[("One", "A"), ("Two", "B")], now);
+        for s in (30..=seconds).step_by(30) {
+            let now = now + Duration::from_secs(s);
+            table.store(1, &update("One", "A"), now);
+            table.store(2, &update("Two", "B"), now);
+            around(&mut table, 1, None, now);
+            around(&mut table, 2, here(), now);
+            table.sweep(now);
+        }
+        (table, now + Duration::from_secs(seconds))
+    }
+
+    #[test]
+    fn with_the_app_closed_a_place_lasts_half_an_hour() {
+        let (mut table, now) = closed(30 * 60 - 1, Instant::now());
+        assert_eq!(seen(&mut table, 2, now).len(), 1);
+        assert!(around(&mut table, 1, None, now).visible);
+        // Neither the song nor the requests without a position make it last longer.
+        let now = now + Duration::from_secs(1);
+        assert!(seen(&mut table, 2, now).is_empty());
+        assert!(!around(&mut table, 1, None, now).visible);
+        // Opening VYBE again shows it at once.
+        assert!(around(&mut table, 1, here(), now).visible);
+        assert_eq!(seen(&mut table, 2, now).len(), 1);
+    }
+
+    #[test]
+    fn pausing_with_the_app_closed_hides_at_once() {
+        let (mut table, now) = closed(20 * 60, Instant::now());
+        assert_eq!(seen(&mut table, 2, now).len(), 1);
+        table.store(1, &paused(), now);
+        assert!(seen(&mut table, 2, now).is_empty());
+        // Resuming does not bring the old place back.
+        table.store(1, &update("One", "A"), now);
+        assert!(seen(&mut table, 2, now).is_empty());
+        assert!(!around(&mut table, 1, None, now).visible);
+    }
+
+    #[test]
+    fn a_long_silence_does_not_allow_a_jump() {
+        // Rome is about 480 kilometres away: more than an hour and a half at full speed.
+        let rome = spot(41.9, 12.49);
+        // While the old place is shown, once it is not, and until it is forgotten.
+        for (minutes, shown) in [(29, true), (31, false), (59, false)] {
+            let (mut table, now) = closed(minutes * 60, Instant::now());
+            assert_eq!(around(&mut table, 1, rome, now).visible, shown);
+            let later = now + SETTLED;
+            table.store(1, &update("One", "A"), later);
+            table.store(3, &update("Three", "C"), later);
+            around(&mut table, 3, rome, later);
+            assert!(seen(&mut table, 3, later).is_empty(), "{minutes} min");
+            // The attempt does not make the old place last longer.
+            let expiry = now + Duration::from_secs(60);
+            assert!(!around(&mut table, 1, None, expiry).visible);
+        }
+        let (mut table, now) = closed(60 * 60, Instant::now());
+        assert!(around(&mut table, 1, rome, now).visible);
+    }
+
+    #[test]
+    fn whoever_walked_away_leaves_the_old_place_when_they_return() {
+        let (mut table, now) = closed(20 * 60, Instant::now());
+        // Still shown where it was, until VYBE is opened elsewhere and the crossing is due.
+        assert_eq!(seen(&mut table, 2, now).len(), 1);
+        around(&mut table, 1, north(1000.0), now);
+        assert_eq!(seen(&mut table, 2, now).len(), 1);
+        assert!(seen(&mut table, 2, now + SETTLED).is_empty());
+    }
+
+    #[test]
+    fn closing_the_app_does_not_reset_the_limit() {
+        let start = Instant::now();
+        // Seconds of silence, then cells seen again for free and new ones to pay for.
+        for silence in [29 * 60, 31 * 60] {
+            let mut table = Table::default();
+            let mut now = start;
+            let mut step = 0;
+            // Straight ahead, nine new cells every time, until the limit.
+            loop {
+                table.store(1, &update("One", "A"), now);
+                around(&mut table, 1, north(f64::from(step) * 300.0), now);
+                now += SETTLED;
+                if around(&mut table, 1, None, now).limited {
+                    break;
+                }
+                step += 1;
+                assert!(step < 100);
+            }
+            now += Duration::from_secs(silence);
+            // What came back meanwhile, and nothing for having been silent.
+            let mut spent = 0;
+            for _ in 0..100 {
+                table.store(1, &update("One", "A"), now);
+                step += 1;
+                around(&mut table, 1, north(f64::from(step) * 300.0), now);
+                now += Duration::from_secs(4);
+                let trail = table.listeners[&1].trail.as_ref().unwrap();
+                if trail.cells().last() != north(f64::from(step) * 300.0) {
+                    break;
+                }
+                spent += 9;
+            }
+            assert!((72..=90).contains(&spent), "{silence} s: {spent}");
+        }
+    }
+
     #[test]
     fn using_the_app_does_not_keep_a_song_alive() {
         let now = Instant::now();

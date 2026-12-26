@@ -9,8 +9,9 @@ use std::{
 const EARTH: f64 = 6_371_000.0;
 const SIDE: f64 = 100.0;
 const ROWS: u32 = (PI * EARTH / SIDE) as u32;
-// Phones report their position only while VYBE is on screen.
-pub const PLACE_TTL: Duration = Duration::from_secs(10 * 60);
+// Phones report their position only while VYBE is on screen: whoever closes it to listen
+// stays in the lists this long, even after walking away.
+pub const PLACE_TTL: Duration = Duration::from_secs(30 * 60);
 // How long the last cell can still disprove a jump, even while hidden.
 const TRAIL_TTL: Duration = Duration::from_secs(60 * 60);
 // A fast train, in metres per second, plus the error of two GPS fixes.
@@ -23,6 +24,9 @@ const CELLS: f64 = 80.0;
 const CELLS_PER_HOUR: f64 = 320.0;
 // Looking again within this time is free.
 const REMEMBERED: Duration = Duration::from_secs(60 * 60);
+// A shown cell can always disprove a jump, and looking from it was paid for.
+const _: () = assert!(PLACE_TTL.as_secs() < TRAIL_TTL.as_secs());
+const _: () = assert!(PLACE_TTL.as_secs() < REMEMBERED.as_secs());
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

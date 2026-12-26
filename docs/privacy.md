@@ -12,7 +12,9 @@ I dati partono dopo la registrazione. Con la condivisione in pausa il brano non 
 
 Chi condivide nelle vicinanze vede titolo, artista e avatar, e quanto il tuo brano è affine al suo. "Vicino" significa nella stessa cella di circa 100 metri o in una adiacente: sempre entro 100 metri, di norma mai oltre 280. Non riceve la posizione né la distanza, ma sa che sei in quella zona.
 
-Un client modificato che dichiara posizioni false può scoprire in quale cella ti trovi, non dove sei al suo interno. Quando passi a un'altra cella gli altri lo vedono dopo 15-45 secondi, con un ritardo casuale: non possono ricavare il momento esatto. La pausa ti nasconde invece subito.
+Un client modificato che dichiara posizioni false può scoprire in quale cella ti trovi, non dove sei al suo interno. Quando passi a un'altra cella con VYBE aperta gli altri lo vedono dopo 15-45 secondi, con un ritardo casuale: non possono ricavare il momento esatto. La pausa ti nasconde invece subito.
+
+Con VYBE chiusa la posizione non si aggiorna: se continui ad ascoltare e ti allontani, puoi restare visibile fino a 30 minuti nel posto precedente, a chi si trova lì. Per sparire subito metti in pausa la condivisione.
 
 Il server ignora gli spostamenti impossibili e limita le zone che un'installazione può guardare: per esplorare 4 km² serve più di un'ora. Tornare nelle zone già viste è però gratuito, quindi chi le ha esplorate può continuare a osservarle. Chi crea molte installazioni moltiplica entrambi i limiti: serve la registrazione controllata prima di uscire da localhost.
 
@@ -41,7 +43,7 @@ Nel database:
 Solo in memoria, quindi mai nei backup e mai dopo un riavvio:
 
 - **Brano attuale:** non è più visibile dopo 100 secondi senza aggiornamenti.
-- **Posizione:** solo l'ultima cella di circa 100 metri. Le coordinate esatte arrivano al server, che le converte subito e non le conserva. Dopo 10 minuti senza aggiornamenti, o subito con la pausa, non compari più negli elenchi. La cella resta fino a circa un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
+- **Posizione:** solo l'ultima cella di circa 100 metri. Le coordinate esatte arrivano al server, che le converte subito e non le conserva. Dopo 30 minuti senza aggiornamenti, o subito con la pausa, non compari più negli elenchi. La cella resta fino a circa un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 - **Zone guardate:** le celle che il tuo telefono ha potuto vedere nell'ultima ora, solo per limitare l'esplorazione. Fino a 45 secondi dopo un passaggio resta anche la cella precedente.
 - **Chat già ricevute:** quali chat ha il tuo telefono, con avatar, pseudonimo e numero di messaggi ma senza testi, per inviargli solo le novità. Dell'elenco dei blocchi e di quello delle conversazioni chiuse solo un hash. Al massimo 24 ore dopo l'ultima richiesta.
 - **Artisti recenti:** gli ultimi 30, solo per ordinare il tuo elenco. Gli altri non li vedono. Spariscono dopo 24 ore senza usare l'app.
