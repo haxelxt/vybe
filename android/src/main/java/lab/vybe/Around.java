@@ -67,6 +67,8 @@ final class Around {
     private static List<Closed> closed = List.of();
     private static Context app;
     private static Runnable observer;
+    // Whether the screen being watched needs the position. Without it, not even a known one is sent.
+    private static boolean locating;
     private static boolean quiet;
     private static Location fix;
     private static int round;
@@ -111,17 +113,25 @@ final class Around {
                 || manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER);
     }
 
-    static void watch(Context context, Runnable changed) {
+    /** For the screens about who is around: also reads the position and sends it. */
+    static void watch(Context context, Runnable changed) { observe(context, changed, true); }
+
+    /** Same updates, without the position. */
+    static void follow(Context context, Runnable changed) { observe(context, changed, false); }
+
+    private static void observe(Context context, Runnable changed, boolean position) {
         app = context.getApplicationContext();
         observer = changed;
+        locating = position;
         failures = 0;
         lost = true;
-        locate();
+        if (locating) locate();
         refresh();
     }
 
     static void stop() {
         observer = null;
+        locating = false;
         round++;
         MAIN.removeCallbacks(poll);
         app.getSystemService(LocationManager.class).removeUpdates(listener);
@@ -207,7 +217,7 @@ final class Around {
         if (observer == null && !quiet) return;
         MAIN.removeCallbacks(poll);
         int current = ++round;
-        Location here = observer != null && fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
+        Location here = locating && fix != null && age(fix) <= FRESH && mayLocate(app) ? fix : null;
         String since = version;
         Net.POLLING.execute(() -> {
             // Without a profile there is nobody to ask for, and no key to ask with.

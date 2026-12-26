@@ -21,7 +21,7 @@ public class Closed extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        Around.watch(this, this::render);
+        Around.follow(this, this::render);
         render();
     }
 

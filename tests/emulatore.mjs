@@ -305,7 +305,7 @@ async function check(server,bridge){
   });
   await step('conferma dopo l’uscita: toglie la bozza inviata, non un testo più recente',async()=>{
    const before=await texts();
-   // Tocca Invia, scrive altro ed esce prima che arrivi la conferma.
+   // Tocca Invia, scrive altro ed esce prima che arrivi la conferma. La pausa lascia elaborare il tocco.
    const sendAndLeave=async(text,more)=>{
     await tap(t.message);
     shell('input','text',text);
@@ -313,7 +313,7 @@ async function check(server,bridge){
     const all=nodes(),[go,out]=[t.send,t.back].map(label=>all.find(n=>n['content-desc']===label));
     const first=notes().length;
     bridge.set({late:2000});
-    adb('shell',`input tap ${go.x} ${go.y}; ${more?`input text ${more}; `:''}input tap ${out.x} ${out.y}`);
+    adb('shell',`input tap ${go.x} ${go.y}; sleep 0.4; ${more?`input text ${more}; `:''}input tap ${out.x} ${out.y}`);
     await wait(50);
     assert.equal(notes().length,first+1);
     assert.equal(notes().at(-1).status,undefined,'La conferma è arrivata prima dell’uscita');
@@ -353,10 +353,24 @@ async function check(server,bridge){
    }
    await until('persone di nuovo visibili',()=>!!find('Dreams'),40);
   });
-  await step('segnalazione con blocco, poi sblocco dal profilo',async()=>{
+  // Le richieste di aggiornamento partite da qui in poi, e se Android sta dando la posizione a VYBE.
+  const updates=from=>bridge.seen.slice(from).filter(r=>r.path.endsWith('/nearby')&&r.status===200).map(r=>JSON.parse(r.body));
+  // Solo le richieste attive: più sotto dumpsys elenca anche quelle passate.
+  const locating=()=>shell('dumpsys','location').split('\n').some(line=>/^\s+\d+\/lab\.vybe\/\S+ Request\[/.test(line));
+  const readable=Number(api)>=31; // Prima di Android 12 l'elenco ha un altro formato.
+  const position=async(label,wanted)=>{
+   const from=bridge.seen.length;
+   await until('aggiornamenti da '+label,()=>updates(from).length>=3);
+   const places=updates(from).map(r=>r.place);
+   assert.ok(places.every(place=>!!place===wanted),label+': '+JSON.stringify(places));
+   if(readable)assert.equal(locating(),wanted,label+': localizzazione');
+  };
+  await step('segnalazione con blocco, poi sblocco dal profilo: lì la posizione non parte',async()=>{
    const song={title:'Dreams',artist:'Fleetwood Mac'};
    assert.equal(await stranger.send(song),204);
+   await position('Intorno a te',true);
    await tap('Dreams');
+   await position('una conversazione',true);
    await tap(t.more);
    screenshot('opzioni');
    await tap(t.report);
@@ -370,14 +384,20 @@ async function check(server,bridge){
    await tap(t.blocked);
    await until('persona bloccata',()=>!!find('Was playing Dreams, Fleetwood Mac'));
    screenshot('bloccate');
+   await position('Persone bloccate',false);
    await tap(t.unblock);
    await until('conferma dello sblocco',()=>!!find(t.unblock_title));
    await tap('button1');
    await until('elenco dei blocchi vuoto',()=>!!find(t.blocked_none));
    await tap(t.back);
+   await tap(t.closed);
+   await until('conversazioni chiuse',()=>!!find(t.closed_none));
+   await position('Conversazioni chiuse',false);
+   await tap(t.back);
    shell('input','keyevent','BACK');
    assert.equal(await stranger.send(song),204);
    await until('persona di nuovo visibile',()=>!!find('Dreams'));
+   await position('Intorno a te, al ritorno',true);
    await Promise.all([friend,stranger,far].map(p=>p.send(null)));
    await shows(one);
   });

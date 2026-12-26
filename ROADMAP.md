@@ -38,6 +38,7 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 ## Prima di uscire da localhost
 
 - [x] Posizione ridotta a una cella e limite agli spostamenti impossibili.
+- [x] Posizione letta e inviata solo da **Intorno a te** e dalle conversazioni, non da **Persone bloccate** e **Conversazioni chiuse**. Provato nell'emulatore.
 - [x] ID casuali, diversi per ogni coppia di persone.
 - [x] Blocco e segnalazione solo di chi si è incontrato.
 - [x] Scadenza dei profili rinnovata da ogni richiesta dell'app.
