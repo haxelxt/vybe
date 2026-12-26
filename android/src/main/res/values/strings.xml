@@ -32,7 +32,7 @@
     <string name="account">Your profile is linked to this installation. Uninstalling or clearing app data removes your access, not your profile: it stays on the server for 12 months. To remove it, delete it here first.</string>
     <string name="delete">Delete profile</string>
     <string name="delete_title">Delete your profile?</string>
-    <string name="delete_info">Your profile, notes, chats and the people you blocked are deleted from the server at once, and everything is removed from this phone. This cannot be undone. Blocks set by others stay until they lift them, and reports until 90 days after they are closed. For 7 days an encrypted copy of your nickname, your avatar and the last 50 messages of each conversation also stays: the other person never sees it, but can attach it to a report.</string>
+    <string name="delete_info">Your profile, notes, chats and the people you blocked are deleted from the server at once, and everything is removed from this phone except the key of the app, which keeps blocks in force if you register again. This cannot be undone. Blocks set by others stay until they lift them, and reports until 90 days after they are closed. For 7 days an encrypted copy of your nickname, your avatar and the last 50 messages of each conversation also stays: the other person never sees it, but can attach it to a report.</string>
     <string name="delete_failed">Profile not deleted: the server did not confirm. Check the connection and try again.</string>
     <string name="edit">Edit profile</string>
     <string name="invalid_name">Enter a nickname.</string>

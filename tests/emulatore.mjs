@@ -564,6 +564,8 @@ async function check(server,bridge){
    assert.equal((await friend.nearby()).data.chats.length,1);
    await until('chat ancora aperta',()=>!!find(friend.name),20);
   });
+  // Dopo il riavvio, che cambia l'indirizzo del server.
+  const blocker=phone(server.url,2);
   const moderate=(...args)=>command('target/emulatore',own.env,...args);
   const reopen=()=>{shell('input','keyevent','HOME');openApp()};
   await step('esclusione con l’app aperta: messaggio chiaro e nessun tentativo',async()=>{
@@ -596,7 +598,7 @@ async function check(server,bridge){
    openApp();
   });
   await step('conversazioni chiuse: un blocco e un profilo cancellato si segnalano, in due lingue',async()=>{
-   const [blocker,leaver]=[2,5].map(n=>phone(server.url,n)),it=strings('-it');
+   const leaver=phone(server.url,5),it=strings('-it');
    const meet=async(p,song,place,text)=>{
     assert.equal(await p.send(song),204);
     let mine;
@@ -691,7 +693,7 @@ async function check(server,bridge){
    await until('ancora la registrazione',()=>!!find(t.intro));
    assert.ok(!prefs().includes('name="adult"'));
   });
-  await step('nuova registrazione con un’altra identità',async()=>{
+  await step('nuova registrazione: chi aveva bloccato non la rivede, gli altri sì',async()=>{
    await tap(t.adult);
    await tap(t.name);
    shell('input','text','Nova');
@@ -701,9 +703,18 @@ async function check(server,bridge){
    await shows(one);
    await until('Intorno a te',()=>!!find(t.nearby));
    assert.ok(!find(friend.name));
+   const titles=async p=>{
+    assert.equal(await p.send({title:'Intro',artist:'The xx'}),204);
+    return (await p.nearby(north(20))).data.people.map(o=>o.title);
+   };
+   await until('visibile a chi non ha bloccato',async()=>(await titles(friend)).includes(one.title),40);
+   // Vede chi le sta accanto, ma non chi ha bloccato.
+   const seen=await titles(blocker);
+   assert.ok(seen.includes('Intro')&&!seen.includes(one.title),String(seen));
+   for(const p of [friend,blocker])await p.send(null);
   });
   await step('un profilo escluso si può cancellare, ma l’esclusione resta',async()=>{
-   const id=7; // Dopo i cinque telefoni finti e la prima registrazione.
+   const id=1; // Lo stesso della prima registrazione: il blocco lo ha conservato.
    assert.match(moderate('escludi',id),/esclusa/);
    await until('spiegazione',()=>!!find(t.excluded),20);
    await tap(t.profile);
@@ -711,7 +722,7 @@ async function check(server,bridge){
    await until('conferma della cancellazione',()=>!!find(t.delete_title));
    await tap('button1');
    await until('ritorno alla registrazione',()=>!!find(t.intro));
-   assert.match(moderate('esclusi'),/persona 7 .*senza profilo/);
+   assert.match(moderate('esclusi'),/persona 1 .*senza profilo/);
    await tap(t.adult);
    await tap(t.name);
    shell('input','text','Terzo');

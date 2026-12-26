@@ -194,7 +194,7 @@ public class Setup extends Activity {
     }
 
     private void save() {
-        String value = Music.field(name.getText().toString());
+        String value = Music.name(name.getText().toString());
         if (value.isEmpty()) {
             explain(R.string.invalid_name);
             return;
@@ -265,7 +265,7 @@ public class Setup extends Activity {
     }
 
     private void start() {
-        if (name != null && (!adult.isChecked() || Music.field(name.getText().toString()).isEmpty())) {
+        if (name != null && (!adult.isChecked() || Music.name(name.getText().toString()).isEmpty())) {
             explain(R.string.invalid);
             return;
         }
@@ -279,7 +279,7 @@ public class Setup extends Activity {
         }
         boolean first = name != null;
         if (first) {
-            prefs.edit().putString("name", Music.field(name.getText().toString()))
+            prefs.edit().putString("name", Music.name(name.getText().toString()))
                     .putInt("avatar", avatar).putBoolean("adult", true).apply();
             draw();
         }

@@ -29,12 +29,13 @@
 
 ## Difetti noti
 
-Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
+Emersi nelle prove. Quelli senza spunta sono ancora presenti.
 
 - [x] Chi ascolta con VYBE chiusa spariva dagli elenchi dopo 10 minuti: ora dopo 30, senza posizione in background. Chi si allontana può quindi restare visibile fino a 30 minuti nel posto precedente; la pausa nasconde subito. Provato sul server.
 - [x] Il messaggio non inviato si perdeva uscendo dalla chat: ora resta una bozza per persona, solo in memoria, e riprovare dopo il rientro non crea doppioni. Provato con i test unitari e nell'emulatore.
 - [x] Con la condivisione in pausa o il profilo escluso, in basso restava "Fai partire un brano per farti vedere": ora dice "Condivisione in pausa" o "Profilo escluso". Provato nell'emulatore.
 - [x] Senza server e senza un brano in ascolto, il profilo diceva "In attesa del prossimo brano" e non segnalava il problema: ora lo segnala entro circa 15 secondi e l'avviso sparisce da solo. A schermata chiusa nessuna richiesta in più. Provato nell'emulatore.
+- [x] Con il server di nuovo acceso, riaprire **Profilo e app** mostrava ancora l'errore fino al tentativo successivo, anche oltre un minuto: ora ricontrolla subito. La prova nell'emulatore ha un passaggio dedicato.
 
 ## Prima di uscire da localhost
 
@@ -47,6 +48,10 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 - [x] Passaggi di cella visibili con un ritardo casuale di 15-45 secondi.
 - [x] ID che cambiano tra incontri a più di un'ora di distanza. Quelli vecchi servono solo a bloccare e segnalare, per 30 giorni.
 - [x] Blocchi indipendenti dai profili: restano finché chi li ha messi non li toglie, con un tetto che non elimina quelli esistenti.
+- [x] Blocchi che reggono anche se chi è bloccato cancella il profilo e si registra di nuovo: l'app conserva la chiave, prima la eliminava e tornava come un'altra persona. Reinstallare l'app li aggira ancora. Provato nell'emulatore.
+- [x] Pseudonimi senza caratteri invisibili o che invertono il testo, tolti dall'app e rifiutati dal server. Provato con i test unitari.
+- [x] Preferenze escluse dai backup e dal passaggio a un telefono nuovo, da Android 12 con regole dedicate. Controllato solo con lint: manca la prova di un trasferimento vero.
+- [x] Controllo di sicurezza del 26 dicembre 2026 su server, app, dipendenze e cronologia git: nessun avviso RustSec noto e nessun segreto pubblicato.
 - [x] Android 16 (API 36), richiesto da Google Play. Provato negli emulatori con Android 16, 15 e 8, anche su schermi grandi e con la tastiera aperta.
 - [x] Identità interna separata dalla credenziale, pronta per altri modi di accedere.
 - [x] Durata definita per ogni dato e pulizia periodica: 12 mesi per i profili, 30 giorni per gli incontri, 90 per le segnalazioni chiuse.
@@ -61,7 +66,7 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 - [ ] Prova della schermata **Conversazioni chiuse** su un telefono vero.
 - [ ] Segnalare un messaggio preciso.
 - [x] Esclusione e riammissione di un profilo con il server acceso. Resta anche dopo la cancellazione del profilo.
-- [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 138 byte.
+- [x] Aggiornamenti leggeri: solo le chat cambiate. Con 20 chat piene e nessuna novità, da circa 125 KB a 142 byte.
 - [x] Persone bloccate e conversazioni chiuse inviate solo quando cambiano, anche con risposte perse, riavvio del server e scadenza dopo 7 giorni. Con 200 blocchi e nessuna novità, da circa 31 KB a 142 byte. Le app già installate continuano a riceverle sempre.
 - [x] Messaggi che non aspettano il polling, in ordine e senza doppioni se si ripete l'invio.
 - [x] Tentativi sempre più radi quando il server non risponde.
@@ -80,8 +85,11 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 - [ ] VPS, con PostgreSQL non esposto, avvio automatico e avvisi se il server si ferma. La prova di carico va ripetuta lì.
 - [ ] Dominio. Il server oggi rifiuta ogni `Host` diverso da `localhost` e `127.0.0.1`: va reso configurabile.
 - [ ] HTTPS, con certificato rinnovato da solo.
+- [ ] Reverse proxy con un tempo massimo per le intestazioni: il server da solo aspetta senza limite chi le invia lentamente.
+- [ ] App di release che non si compila senza `vybeServer`: oggi userebbe `http://127.0.0.1`.
+- [ ] CI con `cargo audit` e action fissate a un commit preciso.
 - [ ] Accesso con Google, accanto alla credenziale per installazione. L'identità interna è già separata.
-- [ ] Limiti alle iscrizioni e di frequenza: oggi chi crea installazioni in serie aggira esclusione, blocchi e limiti a esplorazione e segnalazioni.
+- [ ] Limiti alle iscrizioni e di frequenza: oggi chi crea installazioni in serie aggira esclusione, blocchi e limiti a esplorazione e segnalazioni, e può esaurire i profili disponibili. Cancellare il profilo e registrarsi di nuovo azzera il limite all'esplorazione. Note a persone diverse e messaggi in chat non hanno limiti.
 - [ ] Notifiche push, al posto del controllo ogni 30 secondi in background.
 - [ ] Termini d'uso, da accettare alla registrazione, e informativa privacy per gli utenti.
 - [ ] Controllo legale: maggiore età, dati di posizione, conservazione delle segnalazioni, contenuti e moderazione.

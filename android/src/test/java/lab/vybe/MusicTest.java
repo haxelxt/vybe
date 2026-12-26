@@ -45,6 +45,18 @@ public class MusicTest {
         assertEquals(value, Music.field(value + "y"));
     }
 
+    @Test public void aNicknameCanBeSeen() {
+        for (String nothing : new String[]{"\u200b", "\u3164", "\u2800 \u2060", "\u200d", "\ufe0f", " "}) {
+            assertEquals("", Music.name(nothing));
+        }
+        assertEquals("Adaxyz", Music.name("\u200bAda\u202exyz\udb40\udc41 "));
+        // Joiners stay inside an emoji and in the scripts that need them.
+        for (String good : new String[]{"Zo\u00eb", "\ud83d\udc69\u200d\ud83c\udfa4", "\u2764\ufe0f",
+                "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645"}) {
+            assertEquals(good, Music.name(good));
+        }
+    }
+
     // The server refuses a title that ends with a space, however many times it is sent.
     @Test public void noSpaceLeftWhereALongTitleIsCut() {
         String value = "x".repeat(127);

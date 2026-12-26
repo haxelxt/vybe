@@ -47,8 +47,25 @@ pub struct Profile {
 
 impl Profile {
     pub fn valid(&self) -> bool {
-        self.adult && self.avatar < 4 && valid(&self.name, 24)
+        self.adult && self.avatar < 4 && valid_name(&self.name)
     }
+}
+
+/// Without characters that show nothing or turn the text around: with them a nickname could
+/// look empty, or like another one. The app removes the same, in Music.java.
+pub fn valid_name(name: &str) -> bool {
+    let deceptive = |c| {
+        matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}'
+            | '\u{17b5}' | '\u{180b}'..='\u{180f}' | '\u{200b}' | '\u{200e}' | '\u{200f}'
+            | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+            | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e0fff}')
+    };
+    // Needed by some scripts and emoji, but nothing by themselves.
+    let joiner = |c| matches!(c, '\u{200c}' | '\u{200d}' | '\u{fe00}'..='\u{fe0f}');
+    valid(name, 24)
+        && !name.chars().any(deceptive)
+        && !name.chars().all(|c| joiner(c) || c.is_whitespace())
 }
 
 impl App {
@@ -434,4 +451,39 @@ async fn delete(State(app): State<App>, headers: HeaderMap) -> Result<StatusCode
 
 pub fn routes() -> Router<App> {
     Router::new().route("/api/me", post(register).delete(delete))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::valid_name;
+
+    #[test]
+    fn a_nickname_can_be_seen() {
+        for bad in [
+            "",
+            " Ada",
+            "\u{200b}",
+            "\u{3164}",
+            "\u{2800}",
+            "\u{200d}",
+            "\u{fe0f}",
+            "Ada\u{200b}",
+            "Ada\u{202e}xyz",
+            "Ada\u{2028}xyz",
+            "Ada\u{e0041}",
+        ] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+        for good in [
+            "Zoë",
+            "Ada 2",
+            "明",
+            "עדה",
+            "👩\u{200d}🎤",
+            "❤\u{fe0f}",
+            "می\u{200c}خواهم",
+        ] {
+            assert!(valid_name(good), "{good:?}");
+        }
+    }
 }

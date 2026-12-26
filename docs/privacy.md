@@ -50,7 +50,7 @@ Solo in memoria, quindi mai nei backup e mai dopo un riavvio:
 
 Sul telefono e nel browser:
 
-- **Telefono:** profilo, app scelte e un codice per riconoscere l'ultimo messaggio già letto o notificato restano nelle preferenze dell'app, la chiave nell'Android Keystore. Cancellare il profilo o disinstallare l'app li rimuove. Se il profilo è escluso, la cancellazione lascia la chiave.
+- **Telefono:** profilo, app scelte e un codice per riconoscere l'ultimo messaggio già letto o notificato restano nelle preferenze dell'app, la chiave nell'Android Keystore. Cancellare il profilo li rimuove, tranne la chiave: serve a far valere i blocchi e l'eventuale esclusione se ti registri di nuovo. Disinstallare l'app rimuove anche quella. L'app chiede ad Android di non copiare nulla nei backup né nel passaggio a un telefono nuovo.
 - **Bozze:** il testo scritto e non ancora inviato, o non ancora confermato dal server, resta solo nella memoria del telefono, uno per persona. L'app non lo scrive su disco. Sparisce dopo l'invio confermato, quando la conversazione non esiste più, se blocchi la persona, se cancelli il profilo o quando l'app viene chiusa del tutto. Se è Android a chiuderla mentre la chat è aperta, il sistema può conservare quella bozza per ripristinare la schermata.
 - **Notifiche:** contengono il testo della nota o del messaggio, e lo pseudonimo se la chat è aperta. Chi guarda lo schermo può leggerle: le impostazioni Android permettono di nascondere il contenuto a telefono bloccato.
 - **Browser:** solo la lingua scelta.
@@ -63,7 +63,7 @@ Da **Profilo e app**, poi **Cancella profilo**. Il server elimina subito profilo
 
 Restano solo:
 
-- i blocchi che altri hanno messo su di te, con l'hash della tua credenziale, che serve a farli valere. L'hash sparisce quando l'ultimo viene tolto;
+- i blocchi che altri hanno messo su di te, con l'hash della tua credenziale, che serve a farli valere. L'hash sparisce quando l'ultimo viene tolto. Se ti registri di nuovo senza reinstallare l'app, valgono ancora;
 - l'eventuale esclusione, con lo stesso hash;
 - le segnalazioni, fatte da te o su di te, con la durata indicata sopra;
 - per 7 giorni, a chi aveva una conversazione con te, una copia cifrata del tuo pseudonimo, del tuo avatar e degli ultimi 50 messaggi, utilizzabile solo per una segnalazione.

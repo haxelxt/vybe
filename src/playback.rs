@@ -5,7 +5,7 @@ use crate::{
     grid::{Budget, Cell, Trail},
     nearby::Taste,
     now::Now,
-    profile::{Hash, Session, hash},
+    profile::{Hash, Session, hash, valid_name},
     updates::Updates,
 };
 use axum::{
@@ -151,7 +151,7 @@ impl Update {
     fn valid(&self) -> bool {
         self.adult
             && self.avatar < 4
-            && valid(&self.name, 24)
+            && valid_name(&self.name)
             && self
                 .song
                 .as_ref()
@@ -327,6 +327,7 @@ mod tests {
             ("avatar", json!(4)),
             ("sharing", json!(false)),
             ("name", json!("  ")),
+            ("name", json!("\u{200b}")),
             ("location", json!(true)),
             ("song", json!({"artist":"x","title":"a\nb"})),
         ] {
@@ -339,6 +340,7 @@ mod tests {
             json!({"name":"Echo","avatar":2,"adult":false}),
             json!({"name":"Echo","avatar":4,"adult":true}),
             json!({"name":"","avatar":2,"adult":true}),
+            json!({"name":"Ada\u{202e}xyz","avatar":2,"adult":true}),
             sample(),
         ] {
             assert_eq!(call(&app, "b", "POST", "/api/me", bad).await.0, 400);

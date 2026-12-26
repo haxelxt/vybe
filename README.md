@@ -33,19 +33,22 @@ Le stanze e le note reciproche della versione precedente sono state rimosse. Res
 flowchart TD
     subgraph phone["Telefono Android"]
         player["App musicale scelta"]
-        gps["Posizione precisa<br/>solo con VYBE aperta"]
+        gps["Posizione precisa<br/>solo da Intorno a te e dalle chat"]
         bridge["Bridge + Music<br/>legge e filtra il brano"]
-        setup["Setup<br/>profilo, app e pausa"]
+        setup["Setup<br/>profilo, app, pausa e stato dell'invio"]
         screens["Nearby, Talk, Blocked e Closed<br/>persone vicine, chat, blocchi<br/>e conversazioni chiuse"]
+        drafts["Drafts<br/>testi non ancora inviati, in memoria"]
         around["Around<br/>ogni 3 s, in background ogni 30 s"]
         notices["Notices<br/>notifiche e messaggi letti"]
         device["Device + Net<br/>credenziale e richieste"]
         player -->|sessione multimediale| bridge
-        setup -->|preferenze| bridge
+        setup <-->|preferenze e stato| bridge
         bridge -->|brano attuale| screens
-        bridge -->|attiva il controllo in background| around
+        bridge <-->|"controllo in background,<br/>server di nuovo raggiungibile"| around
         gps --> around
         around <--> screens
+        screens <--> drafts
+        around -->|toglie quelle superate| drafts
         around --> notices
         bridge --> device
         around <--> device
@@ -53,10 +56,11 @@ flowchart TD
     subgraph computer["Computer, solo 127.0.0.1:4317"]
         profile["profile.rs<br/>registrazione e cancellazione"]
         playback["playback.rs<br/>ascolti"]
-        nearby["nearby.rs<br/>vicinanza e affinità"]
+        nearby["nearby.rs, grid.rs e updates.rs<br/>vicinanza, affinità e sole novità"]
         actions["contacts, chats, blocks,<br/>reports e closed<br/>incontri, chat e segnalazioni"]
-        memory[("Memoria<br/>brani e celle di adesso")]
+        memory[("Memoria<br/>brani, celle e versioni inviate")]
         database[("PostgreSQL<br/>profili, incontri, chat, blocchi,<br/>segnalazioni e conversazioni chiuse")]
+        cleanup["Pulizie periodiche<br/>memoria ogni minuto, database ogni ora,<br/>esclusi ogni 2 s"]
         admin["Comandi di moderazione"]
         profile <--> database
         profile --> memory
@@ -64,7 +68,10 @@ flowchart TD
         playback <--> database
         nearby <--> memory
         nearby <--> actions
+        nearby <--> database
         actions <--> database
+        cleanup --> memory
+        cleanup <--> database
         admin <--> database
     end
     device -->|"POST e DELETE /api/me"| profile
@@ -91,7 +98,7 @@ sequenceDiagram
     P->>A: Cambia brano
     A->>A: Controlla app scelta e metadati
     A->>S: PUT profilo e brano, con credenziale
-    S->>S: Valida i dati e calcola l'hash della credenziale
+    S->>S: Calcola l'hash della credenziale e valida i dati
     alt Profilo mai registrato
         S-->>A: 404
         A->>S: POST del profilo, poi di nuovo il PUT
@@ -108,6 +115,10 @@ sequenceDiagram
     Note over A,S: Con la condivisione in pausa
     A->>S: PUT profilo senza brano
     S-->>A: 204
+    loop Ogni 10 secondi, con il profilo aperto
+        A->>S: PUT senza brano, solo per controllo
+        S-->>A: 204
+    end
 ```
 
 ### Durata di un ascolto
@@ -116,20 +127,25 @@ sequenceDiagram
 stateDiagram-v2
     state "Visibile nell'elenco" as Visibile
     state "Solo profilo, nessun brano" as Profilo
+    state "Escluso, fuori da ogni elenco" as Escluso
     [*] --> Visibile: primo invio con un brano
     [*] --> Profilo: primo invio senza brano
     Visibile --> Visibile: invio ripetuto o brano nuovo
-    Visibile --> Profilo: stop, pausa o 100 s senza invii
+    Visibile --> Profilo: stop, pausa, 100 s senza invii o riavvio del server
     Profilo --> Visibile: nuovo brano
+    Visibile --> Escluso: esclusione
+    Profilo --> Escluso: esclusione
+    Escluso --> Profilo: riammissione
     Visibile --> [*]: cancellazione del profilo
     Profilo --> [*]: cancellazione, o 12 mesi senza richieste
+    Escluso --> [*]: cancellazione o 12 mesi, ma l'esclusione resta
 ```
 
-Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. I 12 mesi ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Contano invece solo gli invii del brano per i 100 secondi. Dopo un riavvio del server nessuno risulta in ascolto: ogni brano torna con il primo invio, entro 45 secondi.
+Ripetere lo stesso brano mantiene la posizione nell'elenco, un brano nuovo la porta in cima. I 12 mesi ripartono a ogni richiesta valida, anche in pausa: basta aprire l'app. Quelle di chi è escluso non li rinnovano. Contano invece solo gli invii del brano per i 100 secondi. Dopo un riavvio del server nessuno risulta in ascolto: ogni brano torna con il primo invio, entro 45 secondi.
 
 ### Identità del telefono
 
-Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una credenziale di 64 cifre esadecimali. Non servono email o password. Il server conserva solo l'hash SHA-256 della credenziale e accetta ogni nuova installazione, senza inviti, fino al limite di profili. Disinstallare l'app o cancellarne i dati fa perdere quell'identità, ma il profilo resta sul server fino a 12 mesi: per eliminarlo serve **Cancella profilo**.
+Al primo invio l'app crea una chiave nell'Android Keystore e ne ricava una credenziale di 64 cifre esadecimali. Non servono email o password. Il server conserva solo l'hash SHA-256 della credenziale e accetta ogni nuova installazione, senza inviti, fino al limite di profili. La chiave non passa a un telefono nuovo, e l'app chiede ad Android di non copiare nemmeno le preferenze. Disinstallare l'app o cancellarne i dati fa perdere quell'identità, ma il profilo resta sul server fino a 12 mesi: per eliminarlo serve **Cancella profilo**.
 
 Nel database il profilo ha un ID interno, separato dalla credenziale: un altro modo di accedere si potrà aggiungere accanto a questo.
 
@@ -146,7 +162,7 @@ Nel database il profilo ha un ID interno, separato dalla credenziale: un altro m
 flowchart TD
     start["Altro telefono"] --> sharing{"Condividete entrambi<br/>e ha un brano attivo?"}
     sharing -->|No| hidden["Non compare"]
-    sharing -->|Sì| range{"Stessa cella o adiacente,<br/>con posizioni recenti?"}
+    sharing -->|Sì| range{"Stessa cella o adiacente,<br/>con posizioni recenti ed entrambi<br/>entro il limite all'esplorazione?"}
     range -->|No| hidden
     range -->|Sì| blocked{"Uno dei due<br/>ha bloccato l'altro?"}
     blocked -->|Sì| hidden
@@ -159,6 +175,7 @@ flowchart TD
     artist -->|No| recent{"Artista che hai<br/>ascoltato da poco?"}
     recent -->|Sì| third["3 · Ascoltato da poco"]
     recent -->|No| fourth["4 · Altri gusti,<br/>comunque visibile"]
+    first & second & third & fourth --> shown["Elenco, al massimo 60 persone"]
 ```
 
 A parità di affinità viene prima l'ascolto più recente. Il genere non conta: le app musicali di solito non lo comunicano.
@@ -171,7 +188,7 @@ L'elenco mostra al massimo 60 persone, le prime in quest'ordine.
 - **Limite all'esplorazione.** Ogni posizione mostra nove celle. Un'installazione può vederne 80 subito, poi altre 320 all'ora; quelle viste nell'ultima ora non contano. A piedi non si raggiunge mai, in auto o in treno sì: l'elenco si svuota, gli altri non ti vedono e l'app lo spiega finché il limite non si ricarica. Le chat continuano. La pausa non lo azzera.
 - **ID.** Dopo un'ora in cui una persona non compare nel tuo elenco, al nuovo incontro ha un ID diverso. L'ora dell'ultima comparsa è precisa a 30 secondi. Resta lo stesso se tra voi c'è una nota, una chat o un blocco. I vecchi ID servono solo a bloccare e segnalare, per 30 giorni.
 - **Spostamenti.** Sono ammessi fino a 300 km/h, più 300 metri per gli errori del GPS. Uno spostamento più rapido viene ignorato: resta valida la cella precedente, senza rinnovarne la scadenza.
-- **Posizione.** Serve quella precisa e resta valida 30 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. In background non viene letta: chi si allontana può quindi restare visibile fino a 30 minuti nel posto precedente. Se riapre VYBE altrove prima della scadenza, lo lascia dopo i soliti 15-45 secondi. La pausa ti toglie subito dagli elenchi. L'ultima cella resta al server fino a un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
+- **Posizione.** Serve quella precisa. L'app la legge e la invia solo da **Intorno a te** e dalle conversazioni, non da **Persone bloccate** o **Conversazioni chiuse**. Resta valida 30 minuti dopo aver chiuso VYBE, così ti vedono anche mentre usi l'app musicale. In background non viene letta: chi si allontana può quindi restare visibile fino a 30 minuti nel posto precedente. Se riapre VYBE altrove prima della scadenza, lo lascia dopo i soliti 15-45 secondi. La pausa ti toglie subito dagli elenchi. L'ultima cella resta al server fino a un'ora dall'ultimo aggiornamento, solo per riconoscere gli spostamenti impossibili.
 
 ### Dalla nota alla chat
 
@@ -180,14 +197,14 @@ sequenceDiagram
     participant A as Telefono di Ada
     participant S as Server
     participant L as Telefono di Leo
-    loop Ogni 3 secondi, con VYBE aperta
+    loop Ogni 3 secondi, con Intorno a te o una chat aperta
         A->>S: Posizione
         S-->>A: Persone vicine e conversazioni
         L->>S: Posizione
         S-->>L: Persone vicine e conversazioni
     end
     A->>S: Nota per l'ascoltatore vicino
-    S->>S: Controlla che sia vicino
+    S->>S: Controlla che sia vicino e senza blocchi
     S-->>A: 204
     S-->>L: Al prossimo aggiornamento, nota senza pseudonimo
     alt Leo risponde
@@ -216,11 +233,11 @@ stateDiagram-v2
     Attesa --> Ignorata: chi la riceve la ignora
     Ignorata --> Chat: chi l'ha ignorata scrive
     Chat --> Chat: messaggi, a qualsiasi distanza
-    Nessuno --> Bloccati: blocco
-    Attesa --> Bloccati: blocco
-    Ignorata --> Bloccati: blocco
-    Chat --> Bloccati: blocco
-    Bloccati --> Nessuno: sblocco
+    Nessuno --> Bloccati: blocco o segnalazione
+    Attesa --> Bloccati: blocco o segnalazione
+    Ignorata --> Bloccati: blocco o segnalazione
+    Chat --> Bloccati: blocco o segnalazione
+    Bloccati --> Nessuno: sblocco, di entrambi se reciproco
     note right of Bloccati
         La conversazione sparisce, come quando
         si cancella un profilo.
@@ -230,7 +247,7 @@ stateDiagram-v2
 
 - **Nota.** Una sola per persona, di 280 caratteri al massimo, finché non risponde. Chi la riceve può rispondere, ignorarla o bloccare. Chi l'ha scritta non viene avvisato se è ignorata.
 - **Chat.** Si apre con la risposta, mostra gli pseudonimi e continua anche a distanza. Restano gli ultimi 50 messaggi.
-- **Blocco.** Nasconde le due persone l'una all'altra e chiude la conversazione, che sparisce per entrambe. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono o chi è bloccato cancella il suo. Il limite è di 200 blocchi a persona: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
+- **Blocco.** Nasconde le due persone l'una all'altra e chiude la conversazione, che sparisce per entrambe. Si può bloccare o segnalare solo chi è comparso nel proprio elenco o ha scritto una nota, fino a 30 giorni dopo. Un blocco dura finché chi l'ha messo non lo toglie, anche se i profili scadono o chi è bloccato cancella il suo e si registra di nuovo: l'app conserva la chiave. Reinstallare l'app però lo aggira. Il limite è di 200 blocchi a persona: oltre, quelli nuovi vengono rifiutati e l'app lo dice.
 - **Sblocco.** Da **Profilo e app**, poi **Persone bloccate**. Può farlo solo chi ha bloccato; se il blocco è reciproco devono farlo entrambi. Chi è stato bloccato in due incontri con ID diversi compare due volte e va sbloccato due volte: unire le voci rivelerebbe che è la stessa persona. La conversazione non torna, e chi aveva già mandato una nota senza risposta non può usare blocco e sblocco per mandarne un'altra.
 - **Segnalazione.** Si sceglie un motivo e la persona viene anche bloccata, senza essere avvisata. Con il limite di blocchi raggiunto la segnalazione parte lo stesso. Il server la salva, cifrata, con motivo, ID interni delle due persone, pseudonimo della persona segnalata e gli ultimi 50 messaggi tra le due, con chi li ha scritti. Sono tutti quelli che il server conserva di una chat. Nel terminale compare solo il numero. Non esclude nessuno da sola: decide chi gestisce il server, con i comandi in [Moderazione](#moderazione).
 - **Segnalazioni ripetute.** Finché ne resta una aperta della stessa persona contro la stessa persona, il server ne aggiunge un'altra solo se il motivo non è ancora tra quelle aperte o se c'è un messaggio non ancora allegato; quelle già salvate non cambiano. Ognuno può farne al massimo 20 nuove in 24 ore, contando anche quelle chiuse: oltre, la persona viene solo bloccata e la segnalazione va persa. L'app riceve sempre la stessa risposta. Chi cancella il profilo e si registra di nuovo riparte da zero: per impedirlo servono i limiti alle iscrizioni.
@@ -263,7 +280,8 @@ Vale anche se Leo, invece di bloccare, cancella il profilo: la segnalazione part
 - **Risposte perse.** Il server tiene in memoria l'ultima versione confermata dal telefono e l'ultima inviata. Se una risposta si perde, l'app chiede di nuovo a partire da quella che ha. Se una delle due parti riparte, si torna a un invio completo.
 - **Tre file separate.** Brano e profilo, aggiornamenti, messaggi: ognuna in ordine, nessuna aspetta le altre. Blocchi e segnalazioni stanno nella fila dei messaggi.
 - **Niente doppioni.** Ogni messaggio ha un codice casuale. Se la risposta non arriva, il testo resta da inviare: riprovare usa lo stesso codice e il server non lo scrive due volte. Il codice vale finché il messaggio è tra gli ultimi 50 della chat.
-- **Server muto.** Con una schermata aperta l'app riprova dopo 3 secondi, poi raddoppia l'attesa fino a circa un minuto; in background parte da 30 secondi e arriva a circa 5 minuti. Aprire una schermata riprova subito. Senza un brano non c'è niente da ripetere: solo mentre **Profilo e app** è aperta l'app controlla ogni 10 secondi che il server risponda, e altrimenti lo segnala.
+- **Bozze.** Il testo non inviato, o non ancora confermato, resta anche uscendo dalla chat: una bozza per persona, solo nella memoria del telefono. Sparisce con la conferma, con la fine della conversazione o con un blocco.
+- **Server muto.** Con una schermata aperta l'app riprova dopo 3 secondi, poi raddoppia l'attesa fino a circa un minuto; in background parte da 30 secondi e arriva a circa 5 minuti. Aprire una schermata riprova subito. Senza un brano non c'è niente da ripetere: solo mentre **Profilo e app** è aperta l'app controlla ogni 10 secondi che il server risponda, e altrimenti lo segnala. Dopo un errore, riaprirla fa ricontrollare subito.
 
 ### Notifiche
 
@@ -325,7 +343,7 @@ Elimina subito profilo, credenziale, incontri, note, chat, blocchi messi dalla p
 
 Per 7 giorni resta anche, per ogni persona con cui c'era una conversazione, una copia cifrata di pseudonimo, avatar e ultimi 50 messaggi. Serve solo se quella persona fa una segnalazione. Un profilo eliminato dopo 12 mesi senza richieste non lascia copie.
 
-L'app cancella preferenze, notifiche e chiave solo dopo la conferma del server. Se la risposta si perde lo scopre al primo invio successivo, e completa la cancellazione. Un profilo nasce solo con `POST /api/me`: un brano inviato in ritardo riceve 404 e non lo ricrea.
+L'app cancella preferenze e notifiche solo dopo la conferma del server. La chiave resta fino alla disinstallazione, o chi è bloccato o escluso tornerebbe come un'altra persona registrandosi di nuovo. Senza blocchi né esclusione il server non riconosce chi torna. Se la risposta si perde lo scopre al primo invio successivo, e completa la cancellazione. Un profilo nasce solo con `POST /api/me`: un brano inviato in ritardo riceve 404 e non lo ricrea.
 
 ### Chiave
 
@@ -421,7 +439,7 @@ Con due telefoni, o con `node tests/simula.mjs` in un altro terminale, puoi prov
 
 Le prove automatiche sono due. Dopo una modifica basta la breve: si ferma dopo registrazione, persone vicine, note, chat e bozze. Per arrivare a un altro passaggio indica una parte del suo nome, per esempio `--breve "podcast"`; con un testo che non esiste li elenca tutti. I passaggi precedenti vengono comunque eseguiti, perché ognuno parte da dove finisce l'altro. Quella completa serve solo se la breve trova un problema, per capirne la causa.
 
-La prova completa usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, server irraggiungibile visto dal profilo, limite all'esplorazione, riavvio del server, messaggi durante un aggiornamento lento, risposta persa, bozze, attese crescenti, esclusione, segnalazione delle conversazioni chiuse in italiano e inglese, cancellazione del profilo e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Come la simulazione, usa un database e una chiave propri. Schermate e registri finiscono in `target/emulatore`.
+La prova completa usa l'app vera e controlla registrazione, permesso, persone vicine, nota e chat, segnalazione e sblocco, cambio di brano in background, notifica di un messaggio, podcast, pausa, invio ripetuto, riavvio del processo, scollegamento, server irraggiungibile visto dal profilo, nuovo controllo quando lo si riapre, limite all'esplorazione, riavvio del server, messaggi durante un aggiornamento lento, risposta persa, bozze, attese crescenti, esclusione, segnalazione delle conversazioni chiuse in italiano e inglese, cancellazione del profilo e revoca del permesso. L'accesso alle notifiche viene concesso via `adb`, non dalle impostazioni; la posizione dalla finestra di Android. Come la simulazione, usa un database e una chiave propri. Schermate e registri finiscono in `target/emulatore`.
 
 Servono JDK 17 e un SDK con `platform-tools`, `platforms;android-36`, `build-tools;36.0.0`, `emulator` e `system-images;android-36;default;x86_64`. Senza `ANDROID_HOME` e `JAVA_HOME` lo script li cerca in `../vybe-tools`. I dispositivi virtuali sono in `target/avd`: `cargo clean` li elimina e lo script li ricrea.
 
@@ -460,7 +478,7 @@ Alla fine metti in pausa la condivisione, revoca l'accesso alle notifiche ed ese
 | `DELETE /api/me` | La stessa | Cancella il profilo |
 | `PUT /api/me/playback` | La stessa | Aggiorna profilo e brano del telefono |
 | `GET /api/me/playback` | La stessa | Rilegge i propri dati |
-| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni, persone bloccate e, in `closed`, le conversazioni chiuse ancora da segnalare, senza messaggi. Con `"since"` uguale all'ultima `version` ricevuta, `chats` contiene solo le chat cambiate e `order` tutte quelle rimaste, o `null` se non ne è cambiata nessuna. Se c'è anche l'intestazione `Vybe-Partial`, `blocked` e `closed` sono `null` quando non sono cambiati. `limited` è `true` oltre il limite all'esplorazione |
+| `POST /api/me/nearby` | La stessa | Aggiorna la posizione (`{"place":{"lat":45.46,"lon":9.19}}` o `null`) e restituisce persone vicine, conversazioni, persone bloccate e, in `closed`, le conversazioni chiuse ancora da segnalare, senza messaggi. `visible` è `false` senza una posizione recente, in pausa o oltre il limite all'esplorazione. Con `"since"` uguale all'ultima `version` ricevuta, `chats` contiene solo le chat cambiate e `order` tutte quelle rimaste, o `null` se non ne è cambiata nessuna. Se c'è anche l'intestazione `Vybe-Partial`, `blocked` e `closed` sono `null` quando non sono cambiati. `limited` è `true` oltre il limite all'esplorazione |
 | `POST /api/people/{id}/note` | La stessa | Scrive una nota o un messaggio: `{"text":"Ciao","code":"…"}`. `code` sono 32 cifre esadecimali casuali, nuove per ogni messaggio e uguali se lo si ripete. 409 per una seconda nota senza risposta, 404 per una prima nota a chi non è più vicino |
 | `POST /api/people/{id}/ignore` | La stessa | Ignora la nota ricevuta |
 | `POST /api/people/{id}/block` | La stessa | Blocca la persona. 507 se è stato raggiunto il limite di blocchi |
@@ -512,6 +530,7 @@ Il server rifiuta campi sconosciuti, corpi oltre 2 KB e richieste con un `Host` 
 | [src/web.rs](src/web.rs) | File della pagina incorporati nel server |
 | [web](web) | Pagina In ascolto, in italiano e inglese |
 | [android/src/main](android/src/main) | App Android, in italiano e inglese |
+| [android/src/test](android/src/test) | Prove dell'app senza emulatore: brani, rete, bozze e messaggi di errore |
 | [android/finto](android/finto) | Lettore musicale finto per l'emulatore |
 | [web/BRICOLAGE-LICENSE.txt](web/BRICOLAGE-LICENSE.txt) | Licenza del carattere Bricolage Grotesque, usato da pagina e app |
 | [tests](tests) | Prova nel browser e nell'emulatore, telefoni simulati, prova di carico e confronto delle traduzioni |
@@ -536,4 +555,4 @@ cd android
 
 Con `--warning-mode all` Gradle segnala `Configuration.setVisible`: la chiamata è nel plugin Kotlin incluso in quello Android, non nei file di VYBE.
 
-La prova nell'emulatore si esegue solo in locale. Spotify, la concessione del permesso dalle impostazioni e le notifiche a schermo spento sono stati provati anche su un tablet Samsung con Android 14, collegato via USB. Restano da verificare su un telefono reale, senza cavo e in Wi-Fi, le altre app musicali, le notifiche a schermo spento, le limitazioni in background degli altri produttori e il consumo di batteria.
+La prova nell'emulatore si esegue solo in locale. Spotify, la concessione del permesso dalle impostazioni e le notifiche a schermo spento sono stati provati anche su un tablet Samsung con Android 14, collegato via USB. Lo stesso tablet è stato provato insieme a due emulatori. Restano da verificare su un telefono reale, senza cavo e in Wi-Fi, le altre app musicali, le notifiche a schermo spento, le limitazioni in background degli altri produttori e il consumo di batteria.

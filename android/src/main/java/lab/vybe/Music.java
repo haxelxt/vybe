@@ -36,6 +36,20 @@ final class Music {
                 Math.min(128, value.codePointCount(0, value.length())))).trim();
     }
 
+    // Characters that show nothing or turn the text around: with them a nickname could look
+    // empty, or like another one. The server refuses the same, in profile.rs.
+    private static final String DECEPTIVE = "[\\u00ad\\u034f\\u061c\\u115f\\u1160\\u17b4\\u17b5"
+            + "\\u180b-\\u180f\\u200b\\u200e\\u200f\\u2028-\\u202e\\u2060-\\u206f\\u2800\\u3164\\ufeff"
+            + "\\uffa0\\ufff0-\\ufffb\\x{1d173}-\\x{1d17a}\\x{e0000}-\\x{e0fff}]";
+    // Needed by some scripts and emoji, but nothing by themselves.
+    private static final String JOINERS = "[\\u200c\\u200d\\ufe00-\\ufe0f\\s]";
+
+    /** A nickname as the server accepts it, or empty if nothing of it can be seen. */
+    static String name(String raw) {
+        String value = field(raw.replaceAll(DECEPTIVE, ""));
+        return value.replaceAll(JOINERS, "").isEmpty() ? "" : value;
+    }
+
     record Song(String title, String artist) {}
 
     static Song song(String title, String artist, String albumArtist, String genre, String mediaId) {

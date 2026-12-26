@@ -80,12 +80,9 @@ final class Device {
         return true;
     }
 
-    // The preferences go last: interrupted before that, the next attempt starts over.
-    private static synchronized void forget(Context app) throws Exception {
-        KeyStore store = KeyStore.getInstance("AndroidKeyStore");
-        store.load(null);
-        // Somebody excluded stays the same person: a new key would let them in again.
-        if (!excluded) store.deleteEntry(ALIAS);
+    // The preferences go last: interrupted before that, the next attempt starts over. The key
+    // stays: with a new one, whoever is blocked or excluded would come back as somebody else.
+    private static synchronized void forget(Context app) {
         Notices.clear(app);
         Bridge.prefs(app).edit().clear().commit();
     }
