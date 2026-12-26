@@ -71,7 +71,7 @@ Emersi nella prova sul tablet. Quelli senza spunta sono ancora presenti.
 - [x] Prova di carico con 1000 e 3000 telefoni, in gruppi da 20 e tutti nello stesso posto: nessun errore, 99% entro 37 ms nel caso peggiore. Prima dell'elenco più leggero, con 3000 nello stesso posto falliva il 67% delle richieste.
 - [x] Strumenti di build aggiornati: Gradle 9.9.4 e plugin Android 9.5.3, con JDK 17.
 - [x] Due prove automatiche nell'emulatore: una breve dopo ogni modifica, che si ferma al passaggio indicato, e una completa solo se la breve trova un problema.
-- [ ] Prova di `compose.yaml` con Docker.
+- [x] Prova di `compose.yaml` con Docker: avviene nella CI su Linux, a ogni push.
 - [ ] Backup del database e prova di ripristino, con la chiave conservata a parte.
 
 ## Messa online
